@@ -1,24 +1,24 @@
-// Timer Camera F U082-F wall holder, rev A. Units mm.
+// Timer Camera F U082-F wall holder, rev B. Units mm.
 // Print with tape face on the build plate (as modelled). PETG preferred.
 // Source: https://docs.m5stack.com/ja/unit/TimerCamera-F
 // Nominal body 24 x 48 x 20 mm; lens projects a further 3.3 mm.
 body_w = 24;
 body_h = 48;
 body_d = 20;
-side_clearance = 0.45; // each side
-front_clearance = 0.45;
+side_clearance = 0.20; // each side
+front_clearance = 0.20;
 base = 3;
 rail_wall = 2.2;
 lip = 1.8;
 rail_top = 23.5; // below the lens; center is 34 mm from the bottom
-bottom_gap = 0.4;
+bottom_gap = 0; // bottom edge seats directly against the stop
 port_opening = 15.6;
 arm_t = 1.8;
 arm_gap = 1.2;
 arm_height = 8;
 arm_root = 18;
 arm_root_end = 22;
-keeper_gap = 0.6;
+keeper_gap = 0.25;
 keeper_width = 8.2; // hook inner x-coordinate, engages the flat top edge
 keeper_length = 2.5;
 plate_end = body_h - 0.5;

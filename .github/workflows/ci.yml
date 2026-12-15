@@ -122,5 +122,5 @@ jobs:
       - run: openscad -o /tmp/timercam_f_wall_holder.stl hardware/timercam_f_wall_holder.scad
       - uses: actions/upload-artifact@v4
         with:
-          name: timercam-f-wall-holder-rev-a
+          name: timercam-f-wall-holder-rev-b
           path: /tmp/timercam_f_wall_holder.stl

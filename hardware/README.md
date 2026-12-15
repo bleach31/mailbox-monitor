@@ -1,6 +1,6 @@
 # Timer Camera F用ホルダー
 
-[CI](https://github.com/bleach31/mailbox-monitor/actions) の hardware-cad から timercam-f-wall-holder-rev-a をダウンロードし、STLを展開する。
+[CI](https://github.com/bleach31/mailbox-monitor/actions) の hardware-cad から timercam-f-wall-holder-rev-b をダウンロードし、STLを展開する。
 
 Bambu Studioで背面テープ貼付面を下にして印刷。PETG、積層0.2 mm、壁4周、インフィル20〜30%を目安にする。
 
@@ -14,4 +14,4 @@ STLを自分で生成する場合：
 openscad -o timercam_f_wall_holder.stl hardware/timercam_f_wall_holder.scad
 ```
 
-実物の嵌合・保持力は未確認。無理に挿入せず、確認前は頭上に取り付けない。
+Rev Bは左右・前後のクリアランスを0.20 mm、上端の隙間を0.25 mmに縮小。Rev Aの実機試着で全体の緩さが報告されたため修正した。Rev Bの実物の嵌合・保持力は未確認。無理に挿入せず、確認前は頭上に取り付けない。
