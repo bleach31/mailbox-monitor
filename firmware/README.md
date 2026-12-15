@@ -1,63 +1,53 @@
-# Timer Camera F ファームウェア導入手順
+# Timer Camera Fの書き込み（VS Code + PlatformIO）
 
-[初回導入ガイド](../docs/getting-started.md)
+## 1. プロジェクトを開く
 
-> [最新CI](https://github.com/bleach31/mailbox-monitor/actions)でファームウェアビルドの合格を確認してから実機に書き込む。
+1. VS Codeの拡張機能で **PlatformIO IDE** をインストールする。
+2. [リポジトリ](https://github.com/bleach31/mailbox-monitor) をclone（またはZIPで取得）する。
+3. VS Codeの「ファイル → フォルダーを開く」で **firmware** フォルダー（platformio.iniがある場所）を開く。
 
-## 1. Windowsで準備する
+ボードやライブラリの設定は済んでいる。新規プロジェクトの作成は不要。
 
-GitとPython 3を準備し、PowerShellで実行する。VS CodeのPlatformIO拡張を使ってもよい。
+## 2. 接続情報を入力する
 
-```powershell
-git clone https://github.com/bleach31/mailbox-monitor.git
-cd mailbox-monitor
-py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install platformio==6.1.18
-Copy-Item firmware\include\local_config.example.h firmware\include\local_config.h
-notepad firmware\include\local_config.h
+VS Codeのエクスプローラーで `include/local_config.example.h` をコピーし、同じフォルダーに `local_config.h` として保存する。
+
+| 設定 | 入力内容 |
+|---|---|
+| WIFI_SSID | 2.4GHz Wi-Fiの名前 |
+| WIFI_PASSWORD | Wi-Fiのパスワード |
+| CAPTURE_URL | サーバーのセットアップ完了時に表示されたカメラ送信先 |
+| DEVICE_TOKEN | サーバーで生成されたデバイストークン |
+| ROOT_CA | サーバーの証明書を発行したCAのルート証明書（PEM） |
+
+デバイストークンはLinuxサーバーで確認できる。
+
+```bash
+grep '^DEVICE_TOKEN=' ~/mailbox-monitor/deploy/.env
 ```
 
-すでに設定済みのlocal_config.hがある場合はコピーを省略する。
+トークンの値だけをコピーする（外側の引用符は含めない）。
 
-## 2. 接続情報を設定する
-
-| 設定 | 値 |
-|---|---|
-| WIFI_SSID / WIFI_PASSWORD | 郵便受けで届く2.4GHz Wi-Fi |
-| CAPTURE_URL | サーバーのHTTPSオリジン + /mailbox/api/v1/captures |
-| DEVICE_TOKEN | A1のdeploy/.envと同じ値 |
-| ROOT_CA | サーバー証明書の信頼できるCA証明書（PEM） |
-
-ROOT_CAは実際の証明書発行元の公式CA配布元などで確認した信頼アンカーを使用する。具体的なCAはサーバーのTLS構成で決まる。中間者から取得した証明書を無条件に信頼しない。HTTPS検証を無効にしない。
-
-PEMを記入する形の例（省略部分は本物のCA証明書全体で置換）：
+ROOT_CAは証明書発行元の公式サイトから取得する。Let's Encryptの場合は[公式証明書一覧](https://letsencrypt.org/certificates/)から実際の証明書チェーンに対応するルート証明書を選ぶ。
 
 ```cpp
 constexpr char ROOT_CA[] = R"PEM(
 -----BEGIN CERTIFICATE-----
-...確認済みCA証明書の内容...
+ここにルート証明書の本文
 -----END CERTIFICATE-----
 )PEM";
 ```
 
-local_config.hはGit管理外。認証情報をコミットしない。C++文字列中の引用符・バックスラッシュにはエスケープが必要。
+local_config.hはGitに登録しない。HTTPSの証明書検証は無効にしない。
 
 ## 3. ビルド・書き込み
 
-```powershell
-.\.venv\Scripts\platformio.exe run -d firmware
-```
+1. Timer Camera FをUSBデータケーブルでPCに接続する。
+2. VS Code下部の **✓ Build** を押す。
+3. SUCCESSが表示されたら **→ Upload** を押す。
 
-SUCCESSを確認してから、USBデータケーブルでTimer Camera Fを接続する。
+書き込み先が自動認識されない場合は、PlatformIOのDevicesでCOMポートを確認し、platformio.iniに `upload_port = COM5` など実際のポートを指定する。
 
-```powershell
-.\.venv\Scripts\platformio.exe device list
-.\.venv\Scripts\platformio.exe run -d firmware -t upload
-```
+## 4. 写真を確認する
 
-自動ポート選択が失敗する場合はdevice listの実ポート（例COM5）を `--upload-port COM5` で指定する。USB認識・書き込み失敗時はデータケーブル、ドライバー、ポート占有を確認する。
-
-## 4. 動作確認
-
-撮影枠以外に電源を入れても画像がすぐに届くわけではない。次の定刻を待ち、Web UIで写真と撮影時刻を確認する。実機の電源動作は未検証。
-
+次の撮影時刻（日本時間8・10・12・14・16・18・20・21時）にWeb画面で写真が表示されればOK。受信猶予は5分。実機での電源動作は未検証。
