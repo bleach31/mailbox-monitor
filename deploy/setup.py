@@ -225,15 +225,16 @@ def plan_proxy(files, host, local_ntfy):
     changes[path]=full[:a]+body+full[b:]
     return {p:s for p,s in changes.items() if p not in files or normalized(files[p]) != normalized(s)}
 
-def install_nginx(changes, expected):
+def install_nginx(changes, expected, verify=lambda: None):
     if not changes:
+        verify()
         return
     # Read actual files, not the formatted nginx -T dump, before replacement.
     snapshots = {}
     for p in changes:
         actual = subprocess.run(["sudo","test","-e",p]).returncode == 0
         raw = run("sudo","cat",p,capture=True) if actual else None
-        if (p in expected) != actual or (raw is not None and normalized(raw)!=normalized(expected[p])):
+        if (p in expected) != actual or (raw is not None and raw.rstrip()!=expected[p].rstrip()):
             raise Stop("Nginx設定が検査後に変更されました")
         snapshots[p]=raw
     backup = "/etc/nginx/mailbox-setup-backup-" + secrets.token_hex(5)
@@ -241,6 +242,7 @@ def install_nginx(changes, expected):
     for i,(p,raw) in enumerate(snapshots.items()):
         if raw is not None:
             run("sudo","cp","-L","--preserve=mode,ownership,timestamps",p,f"{backup}/{i}")
+    print("Nginxバックアップ:",backup)
     applied=[]
     def put(p, s):
         # Resolve sites-enabled symlinks without replacing the symlink itself.
@@ -250,13 +252,15 @@ def install_nginx(changes, expected):
         with tempfile.NamedTemporaryFile(mode="w") as f:
             f.write(s)
             f.flush()
-            run("sudo","install","-m","0644",f.name,target)
+            mode,uid,gid = run("sudo","stat","-Lc","%a %u %g",target,capture=True).split() if snapshots[p] is not None else ("0644","0","0")
+            run("sudo","install","-m",mode,"-o",uid,"-g",gid,f.name,target)
     try:
         for p,s in changes.items():
             applied.append(p)
             put(p,s)
         run("sudo","nginx","-t")
         run("sudo","systemctl","reload","nginx")
+        verify()
     except BaseException:
         print("Nginx変更を復元します。バックアップ:",backup)
         for i,p in reversed(list(enumerate(snapshots))):
@@ -270,7 +274,6 @@ def install_nginx(changes, expected):
         run("sudo","nginx","-t")
         run("sudo","systemctl","reload","nginx")
         raise
-    print("Nginxバックアップ:",backup)
 
 def compose(*args, ntfy=False, capture=False, data=None):
     return run("sudo","docker","compose","-p","mailbox-ntfy" if ntfy else "mailbox-monitor",*args,
@@ -278,6 +281,12 @@ def compose(*args, ntfy=False, capture=False, data=None):
 
 def check_port(port, project, service, directory):
     listeners=run("sudo","ss","-H","-ltn",f"sport = :{port}",capture=True)
+    project_ids=run("sudo","docker","ps","-aq","--filter",f"label=com.docker.compose.project={project}",capture=True).split()
+    for cid in project_ids:
+        info=json.loads(run("sudo","docker","inspect",cid,capture=True))[0]
+        labels=info["Config"]["Labels"]
+        if labels.get("com.docker.compose.project.working_dir")!=str(directory) or labels.get("com.docker.compose.project.config_files")!=str(directory/"compose.yaml") or labels.get("com.docker.compose.service")!=service:
+            raise Stop("既存Composeプロジェクトの構成が異なります。手動で更新してください。")
     if not listeners.strip():
         return
     ids=run("sudo","docker","ps","-q","--filter",f"publish={port}",capture=True).split()
@@ -316,12 +325,16 @@ def provision_ntfy(origin, raw, old, reader, reader_password):
     file=directory/".env"
     nraw,nold=read_env(file)
     marker=directory/".env.setup-managed"
+    if marker.is_symlink():
+        raise Stop("不正なセットアップ状態ファイル")
     if (directory/"data").exists() and not marker.exists():
         raise Stop("既存ntfyデータがあります。既存通知先を再利用するか、手動設定してください。")
     if marker.exists() and nold.get("NTFY_BASE_URL",origin)!=origin:
         raise Stop("既存ntfyのホスト名変更は手動で行ってください。")
     if not marker.exists():
-        marker.touch(mode=0o600,exist_ok=False)
+        marker.write_text(reader+"\n")
+    elif marker.read_text().strip()!=reader:
+        raise Stop("既存の購読ユーザー名を指定してください")
     save_env(file,nraw,{"NTFY_BASE_URL":origin,"NTFY_UID":"10001","NTFY_GID":"10001"})
     if not (directory/"data").exists():
         run("sudo","install","-d","-m","0700","-o","10001","-g","10001",str(directory/"data"))
@@ -331,6 +344,8 @@ def provision_ntfy(origin, raw, old, reader, reader_password):
     for user,pw in (("mailbox-publisher",secrets.token_hex(32)),(reader,reader_password)):
         listing=compose("exec","-T","ntfy","ntfy","user","list",ntfy=True,capture=True)
         existing=bool(re.search(r"(?m)^\s*user\s+"+re.escape(user)+r"\s+\(",listing))
+        if existing and user=="mailbox-publisher":
+            continue
         command="change-pass" if existing else "add"
         compose("exec","-T","ntfy","sh","-c",
                 'IFS= read -r NTFY_PASSWORD; export NTFY_PASSWORD; exec ntfy user "$1" "$2"',
@@ -338,12 +353,18 @@ def provision_ntfy(origin, raw, old, reader, reader_password):
     compose("exec","-T","ntfy","ntfy","access","mailbox-publisher","mailbox-events","wo",ntfy=True,capture=True)
     compose("exec","-T","ntfy","ntfy","access",reader,"mailbox-events","ro",ntfy=True,capture=True)
     token=old.get("NTFY_TOKEN") if old.get("NTFY_URL")==origin+"/mailbox-events" else None
+    state=directory/".env.setup-token"
+    if not token and state.exists():
+        token=state.read_text().strip()
     if not token:
         out=compose("exec","-T","ntfy","ntfy","token","add","mailbox-publisher",ntfy=True,capture=True)
         found=re.findall(r"tk_[A-Za-z0-9]{29}",out)
         if len(set(found))!=1:
             raise Stop("送信用トークンの取得に失敗")
         token=found[0]
+        fd=os.open(state,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        with os.fdopen(fd,"w") as f:
+            f.write(token+"\n")
     local="http://127.0.0.1:18081/mailbox-events"
     basic="Basic "+base64.b64encode((reader+":"+reader_password).encode()).decode()
     if status(local,b"setup test") not in (401,403) or status(local+"/json?poll=1") not in (401,403):
@@ -384,11 +405,17 @@ def main():
     keep=bool(old.get("NTFY_URL") and old.get("NTFY_TOKEN"))
     reader="mailbox-reader"
     reader_password=None
-    if keep:
+    managed=DEPLOY/"ntfy"/".env.setup-managed"
+    if keep and managed.exists():
+        if old.get("NTFY_URL")!=origin+"/mailbox-events":
+            raise Stop("管理済みntfyのホスト変更は手動で行ってください")
+        local_ntfy=True
+        print("既存の管理済み通知設定を維持します。")
+    elif keep:
         print("既存の通知設定は維持します。変更は手動手順を使用してください。")
     elif yes("このホストで通知をセットアップする"):
         local_ntfy=True
-        reader=ask("ntfy購読ユーザー名","mailbox-reader")
+        reader=ask("ntfy購読ユーザー名",managed.read_text().strip() if managed.exists() else "mailbox-reader")
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}",reader) or reader=="mailbox-publisher":
             raise Stop("購読ユーザー名が不正")
         reader_password=password("ntfy購読パスワード",minimum=12)
@@ -407,13 +434,21 @@ def main():
     if not yes("上記の差分でセットアップを実行する"):
         raise Stop("設定を変更していません")
     save_env(DEPLOY/".env",raw,{"PUBLIC_ORIGIN":origin,"VIEWER_USER":user,"VIEWER_PASSWORD":pw,"DEVICE_TOKEN":device,"DASHBOARD_URL":None})
-    if local_ntfy:
+    if local_ntfy and not keep:
         raw,old=read_env(DEPLOY/".env")
         provision_ntfy(origin,raw,old,reader,reader_password)
+    elif local_ntfy:
+        reader=managed.read_text().strip()
+        compose("up","-d",ntfy=True)
+        wait_http("http://127.0.0.1:18081/v1/health",200)
     compose("up","-d","--build","mailbox")
     wait_http("http://127.0.0.1:18080/mailbox/login",200)
-    install_nginx(changes,files)
-    run("curl","--fail","--silent","--show-error","--max-time","10","--resolve",host+":443:127.0.0.1","-o","/dev/null",origin+"/mailbox/login")
+    def verify():
+        for endpoint in ["/mailbox/login"] + (["/v1/health"] if local_ntfy else []):
+            code=run("curl","--silent","--show-error","--max-time","10","--resolve",host+":443:127.0.0.1","-o","/dev/null","-w","%{http_code}",origin+endpoint,capture=True)
+            if code!="200":
+                raise Stop("HTTPS応答の確認に失敗: "+endpoint)
+    install_nginx(changes,files,verify)
     print("WebUI:",origin+"/mailbox/")
     print("閲覧ユーザー:",user)
     if local_ntfy:
