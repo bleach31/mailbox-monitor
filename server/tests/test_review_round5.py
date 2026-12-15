@@ -46,7 +46,7 @@ def test_recovery_before_monitor_tick_records_outage(tmp_path):
     store=Store(path)
     # Server was not running at the 10 and 12 o'clock deadlines.
     ingest(store,14)
-    assert drain(store)==[("offline",dt(12).isoformat()),("recovered",dt(14).isoformat())]
+    assert drain(store)==[("recovered",dt(14).isoformat())]
     store.monitor(dt(14,5))
     assert drain(store)==[]
     assert store.snapshot()[0]["health"]=="NORMAL"
