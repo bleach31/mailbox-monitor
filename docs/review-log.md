@@ -46,3 +46,5 @@
 - R06: after a server outage, capture ingestion before the monitor tick hid two missed slots. Evaluate preceding expired slots atomically before inserting the recovered capture, recording offline and recovery without duplicating an already-known outage.
 - R12: indefinitely failed outbox rows escaped one-year retention. Apply retention to all notification records (including unsent); explicit tradeoff: an event older than one year is not delivered. Prior image comparison also respects 30-day age at read time.
 - Regression tests: pre-enrollment, future enrollment, first arrival, recovery-before-monitor, one miss and expired unsent notification.
+
+- R07/R08: switching reference/thresholds previously reused the prior occupied image and last-known state from the old calibration; switching back could reuse older evidence. Persist detector revision on every capture, reset state/compare baseline on each revision boundary, add tests including A→B→A. First calibrated UNKNOWN is now notified once; disabled commissioning remains quiet. A new baseline can deliberately produce a fresh arrival alert.

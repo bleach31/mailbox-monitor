@@ -29,6 +29,9 @@ class Store:
                 db.execute("ALTER TABLE outbox ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
             if "next_attempt" not in columns:
                 db.execute("ALTER TABLE outbox ADD COLUMN next_attempt TEXT")
+            capture_columns = {r["name"] for r in db.execute("PRAGMA table_info(capture)")}
+            if "detector_revision" not in capture_columns:
+                db.execute("ALTER TABLE capture ADD COLUMN detector_revision TEXT NOT NULL DEFAULT 'legacy'")
             state_columns = {r["name"] for r in db.execute("PRAGMA table_info(state)")}
             if "battery_health" not in state_columns:
                 db.execute("ALTER TABLE state ADD COLUMN battery_health TEXT NOT NULL DEFAULT 'UNKNOWN'")
@@ -69,19 +72,22 @@ class Store:
             if latest is not None and latest > key:
                 return "stale"
             state = db.execute("SELECT activated FROM state WHERE id=1").fetchone()
-            # Staging captures may be viewed but must never establish an operational baseline.
+            revision = getattr(detector,"revision","injected")
             cutoff = state["activated"] if state["activated"] and key >= state["activated"] else ""
-            prior = db.execute("SELECT occupancy,jpeg FROM capture WHERE occupancy!='UNKNOWN' AND slot>=? AND slot>=? ORDER BY slot DESC LIMIT 1",
-                               (cutoff,slot_key(now-timedelta(days=30)))).fetchone()
+            # Every change starts a new comparison epoch, including a change back.
+            other = db.execute("SELECT max(slot) FROM capture WHERE slot>=? AND detector_revision!=?",
+                               (cutoff,revision)).fetchone()[0] or ""
+            prior = db.execute("SELECT occupancy,jpeg FROM capture WHERE occupancy!='UNKNOWN' AND detector_revision=? AND slot>=? AND slot>? AND slot>=? ORDER BY slot DESC LIMIT 1",
+                               (revision,cutoff,other,slot_key(now-timedelta(days=30)))).fetchone()
             previous = prior["jpeg"] if prior and prior["occupancy"]=="OCCUPIED" else None
             result = detector(jpeg, previous)
-            return self._ingest(db,slot,now,digest,jpeg,battery,rssi,result.occupancy,result.reason,result.added)
+            return self._ingest(db,slot,now,digest,jpeg,battery,rssi,result.occupancy,result.reason,result.added,revision)
 
     def ingest(self, slot, now, digest, jpeg, battery, rssi, occupancy, reason, added=False):
         with self.tx() as db:
             return self._ingest(db,slot,now,digest,jpeg,battery,rssi,occupancy,reason,added)
 
-    def _ingest(self, db, slot, now, digest, jpeg, battery, rssi, occupancy, reason, added):
+    def _ingest(self, db, slot, now, digest, jpeg, battery, rssi, occupancy, reason, added, revision="injected"):
         key = slot_key(slot)
         row = db.execute("SELECT digest FROM capture WHERE slot=?", (key,)).fetchone()
         if row:
@@ -93,9 +99,15 @@ class Store:
         active = bool(state["activated"] and key >= state["activated"])
         prior_active = db.execute("SELECT max(slot) FROM capture WHERE slot>=?", (state["activated"],)).fetchone()[0] if active else None
         previous, last_known = state["occupancy"], state["last_known"]
-        if active and prior_active is None:
+        latest_revision = db.execute("SELECT detector_revision FROM capture ORDER BY slot DESC LIMIT 1").fetchone()
+        if (active and prior_active is None) or (latest_revision and latest_revision["detector_revision"] != revision):
             previous = last_known = "UNKNOWN"
         known, event = transition(previous, last_known, occupancy, added)
+        # A first operational or newly calibrated frame may itself be unusable.
+        # Uncalibrated commissioning is intentionally quiet.
+        if active and occupancy=="UNKNOWN" and revision.startswith("reference-v1:") and (
+                prior_active is None or (latest_revision and latest_revision["detector_revision"]!=revision)):
+            event="unknown"
         # A server restart or delayed monitor tick must not hide a completed outage.
         # Evaluate previous slots before the new capture is visible.
         missed_health, due = health_at(now, datetime.fromisoformat(state["activated"]),
@@ -103,8 +115,8 @@ class Store:
         was_offline = active and (state["health"]=="OFFLINE" or missed_health=="OFFLINE")
         if active and missed_health=="OFFLINE" and state["health"]!="OFFLINE":
             self.enqueue(db,"offline",slot_key(due))
-        db.execute("INSERT INTO capture VALUES(?,?,?,?,?,?,?,?)",
-                   (key, slot_key(now), digest, jpeg, battery, rssi, occupancy, reason))
+        db.execute("INSERT INTO capture(slot,received,digest,jpeg,battery,rssi,occupancy,reason,detector_revision) VALUES(?,?,?,?,?,?,?,?,?)",
+                   (key, slot_key(now), digest, jpeg, battery, rssi, occupancy, reason, revision))
         db.execute("UPDATE state SET occupancy=?,last_known=? WHERE id=1", (occupancy, known))
         if active and event:
             self.enqueue(db, event, key)

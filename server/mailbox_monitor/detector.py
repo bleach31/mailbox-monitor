@@ -8,6 +8,8 @@ from io import BytesIO
 from pathlib import Path
 from statistics import median
 import json
+import hashlib
+from dataclasses import asdict
 from PIL import Image, ImageOps
 from .domain import Occupancy
 from .imaging import validate_jpeg, MAX_BYTES
@@ -55,12 +57,16 @@ def difference(a,b,delta):
     return sum(abs(x-y)>=delta for x,y in zip(a,b,strict=True))/len(a)
 
 class UncalibratedDetector:
+    revision = "uncalibrated-v1"
     def __call__(self,jpeg,previous=None):
         return Decision(Occupancy.UNKNOWN,"detector_not_calibrated")
 
 class ReferenceDetector:
     def __init__(self, reference, config):
         self.config=config
+        self.revision = "reference-v1:" + hashlib.sha256(
+            json.dumps(asdict(config),sort_keys=True,separators=(",",":")).encode() + b"\0" + reference
+        ).hexdigest()
         self.reference,self.size,error=profile(reference,config)
         if error:
             raise ValueError("unusable empty reference: "+error)

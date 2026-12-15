@@ -63,3 +63,29 @@ def test_old_unsent_events_respect_retention(tmp_path):
     assert store.pending()
     store.retain(dt(10)+timedelta(days=366))
     assert store.pending() is None
+
+def test_calibration_change_never_reuses_old_image(tmp_path):
+    store=Store(tmp_path/"db",dt(8))
+    seen=[]
+    class Detector:
+        def __init__(self,revision):
+            self.revision=revision
+        def __call__(self,jpeg,previous):
+            seen.append(previous)
+            return Decision(Occupancy.OCCUPIED,"test",previous is not None)
+    a=Detector("reference-v1:a")
+    b=Detector("reference-v1:b")
+    for h,detector in [(8,a),(10,b),(12,a),(14,a)]:
+        assert store.classify_and_ingest(dt(h),lambda:dt(h),str(h),str(h).encode(),None,None,detector)=="accepted"
+    assert seen==[None,None,None,b"12"]
+    assert [event for event,_ in drain(store)]==["arrival","arrival","arrival","addition"]
+
+def test_first_calibrated_unknown_alert_once(tmp_path):
+    store=Store(tmp_path/"db",dt(8))
+    class Detector:
+        revision="reference-v1:a"
+        def __call__(self,jpeg,previous):
+            return Decision(Occupancy.UNKNOWN,"too_dark")
+    for h in (8,10):
+        store.classify_and_ingest(dt(h),lambda:dt(h),str(h),b"x",None,None,Detector())
+    assert [event for event,_ in drain(store)]==["unknown"]
