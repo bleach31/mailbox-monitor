@@ -63,7 +63,7 @@ cd deploy
 sudo docker compose -p mailbox-monitor up -d --build mailbox
 ```
 
-ログインと写真を確認する。大切な撮影履歴を残したい場合のみ、必要に応じて [バックアップ](advanced.md#更新前のバックアップ) を参照する。
+ログインと写真を確認する。
 
 ### 校正済み環境の更新・再作成
 
@@ -88,4 +88,4 @@ deploy/ で実行する。
 
 まず正しいHTTPS URL・認証情報とコンテナの状態を確認する。通知が来ない場合は試験通知を実行する。
 
-[詳細設定・トラブル対応](advanced.md) ｜ [既存ntfyの利用・手動設定](ntfy/README.md)
+[既存ntfyの利用](ntfy/README.md)
