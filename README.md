@@ -30,6 +30,8 @@ flowchart LR
 
 **[導入ガイド：最初から運用開始まで →](docs/getting-started.md)**
 
+既存HTTPS環境へのサーバー導入は `python3 deploy/setup.py` で対話式に設定できる。[セットアップ手順](deploy/README.md#推奨対話式セットアップ)
+
 ```mermaid
 flowchart TD
   A["1. サーバー起動・通知準備"] --> B["2. HTTPS・ログイン確認"]
