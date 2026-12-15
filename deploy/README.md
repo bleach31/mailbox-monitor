@@ -45,14 +45,14 @@ cd ..
 nano .env
 ```
 
-出力された送信用トークンをコピーして、次の2項目を追加する。URLはntfyサーバーのトピックURLであり、MailboxのURLとは別物。既存ntfyを使う場合はその管理者が発行した送信用トークンを使用する。
+出力された送信用トークンをコピーして、次の2項目を追加する（ntfyを新設した場合は、その専用ホスト名を使用）。URLはntfyサーバーのトピックURLであり、MailboxのURLとは別物。既存ntfyを使う場合はその管理者が発行した送信用トークンを使用する。
 
 ```dotenv
 NTFY_URL=https://ntfy.example.invalid/mailbox-events
 NTFY_TOKEN=ここに発行されたトークン
 ```
 
-DASHBOARD_URLの入力は不要。MONITOR_START_SLOTはカメラの準備が完了するまで未設定にする。認識校正・電池残量設定も初回は不要。
+DASHBOARD_URLの入力は不要。旧版から更新する場合は既存のDASHBOARD_URL行を削除してよい（新コードでは参照しない）。MONITOR_START_SLOTはカメラの準備が完了するまで未設定にする。認識校正・電池残量設定も初回は不要。
 
 ### 1-3. 起動する
 
