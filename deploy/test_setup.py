@@ -84,7 +84,7 @@ location /mailbox/ { client_max_body_size 512k; proxy_pass http://127.0.0.1:1808
             self.assertNotIn("DASHBOARD_URL",values)
             self.assertIn("# keep",raw)
             self.assertEqual(p.stat().st_mode & 0o777,0o600)
-            self.assertEqual(len(list(p.parent.glob(".env.backup-*"))),1)
+            self.assertEqual(list(p.parent.glob(".env.backup-*")),[])
     def test_ambiguous_host(self):
         with self.assertRaises(setup.Stop):
             setup.plan_proxy({SITE:BASE,SITE+"2":BASE},HOST,False)

@@ -1,37 +1,17 @@
-# 基準画像によるオフライン校正（実験段階）
+# 自動認識の校正（任意）
 
-[初回導入ガイド](getting-started.md)
+未校正なら写真を目視する。カメラを固定してから実施する。
 
-```mermaid
-flowchart TD
- A[空の基準写真を保存] --> B[実画像に正解ラベルを付ける]
- B --> C[閾値を調整]
- C --> D{別画像で評価合格？}
- D -->|いいえ| C
- D -->|はい| E[読み取り専用で校正データを配置]
- E --> F[認識を有効化]
+1. 空の写真を `deploy/calibration/empty.jpg` に保存する。
+2. 同じ場所に `calibration.json` を作り、empty_max、occupied_min、addition_min、min_luminance、min_contrast、pixel_delta の閾値を設定する。
+3. 空・投函・追加・回収・暗所の実画像で調整し、別の画像で確認する。暗闇や画角変化では判定不能になり得る。
+
+ラベル付き画像で評価する場合は server/ で実行する。
+
+```bash
+python -m mailbox_monitor.evaluate /private/calibration /private/dataset /private/labels.csv
 ```
 
-初期PoCは校正をせず写真を目視するだけでもよい。
+CSV列は sequence,image,occupancy,addition。時系列順で、画像パスは相対パス、occupancyはEMPTY/OCCUPIED/UNKNOWN、additionは0/1。
 
-デフォルトでは認識無効で、全画像をUNKNOWNとする。未確認画像による自動学習は行わない。
-
-カメラ固定後、認証付きUIから空であることを確認した画像を取得し、非公開ローカルディレクトリに empty.jpg として保存する。calibration.json に empty_max、occupied_min、addition_min、min_luminance、min_contrast、pixel_delta を設定する。合成テストの値（.015、.04、.03、15、15、45）は**実環境向けの推奨閾値ではない**。
-
-空、はがき、重なった郵便物、追加投函、回収、照明変化、カメラ位置変化、暗闇をラベル付けする。学習用データで誤検知・見逃しを測定して調整し、別のラベル付きデータで検証する。根拠を確認するまで本番認識を有効にしない。CALIBRATION_DIRに読み取り専用でマウントした非公開ディレクトリを指定して再起動する。不正な設定は起動エラーとなる。設定を外せばUNKNOWNに戻る。基準画像・実画像をGitにコミットしない。
-
-初期アルゴリズムは正規化したグレースケール画像と空の基準画像を比較し、判定保留帯、最低輝度・コントラスト、画像寸法の一致を使用する。消失領域が小さく、新たな変化領域が増えた場合は**追加投函の可能性**と判定するが、郵便物の同一性は保証しない。影、位置ずれ、重なり、カメラ移動、露光変化による誤判定があり得る。OCR・個数・内容分類は未対応。認識と状態更新は直列化し、再送時は再認識しない。設定変更による履歴の再分類は行わない。カメラを移動した場合は別のステージングDBで再校正する。
-
-## オフライン評価
-
-server/ から次を実行する。
-
-`python -m mailbox_monitor.evaluate /private/calibration /private/dataset /private/labels.csv`
-
-CSVヘッダーは sequence,image,occupancy,addition。sequenceごとに時系列順に並べ、画像パスはデータセットからの相対パス、occupancyはEMPTY/OCCUPIED/UNKNOWN、additionは0/1とする。sequenceが切り替わると直前の正常画像をリセットする。結果は混同行列の集計と追加投函判定のみで、画像名は含まない。調整後の未使用データで評価し、OCCUPIED→EMPTYを見逃し、UNKNOWNを別集計とする。自動閾値調整・本番有効化は行わない。
-
-各撮影に認識リビジョン（アルゴリズム版、正規化した校正パラメーターと基準画像のSHA-256）を記録する。以前の設定へ戻した場合も含め、リビジョンが変われば比較基準を新しくする。新基準の最初のOCCUPIEDは投函通知を再度発生させる場合がある。最初の校正済み画像が判定不能ならUNKNOWN通知を1回送る。異なる校正リビジョンの画像は比較せず、既存履歴は書き換えない。
-
-## 校正済み環境の更新
-
-校正を有効化した後の更新・環境変数変更・再作成・ロールバックでは、必ず [校正済み環境の更新・再作成](../deploy/README.md#校正済み環境の更新再作成) の2ファイル指定を使用し、再作成後の認識リビジョンを確認する。
+結果が妥当なら [2つのComposeファイルを指定して起動](../deploy/README.md#校正済み環境の更新再作成) する。以後も同じ指定で更新する。写真や設定をGitにコミットしない。
