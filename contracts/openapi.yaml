@@ -7,19 +7,25 @@ servers:
 paths:
   /api/v1/captures:
     post:
-      summary: Submit a JPEG for a scheduled JST capture slot
+      summary: Submit a scheduled JPEG or a manual test photo
       description: >
         Single enrolled device. Canonical JST timestamps must match the scheduled
         hours 08, 10, 12, 14, 16, 18, 20, 21, minute and second zero.
         Accepted only from the slot start (inclusive) until five minutes later
         (exclusive), based on server time at transaction admission after validation. Retries must reuse the exact JPEG.
-        Metadata of the first accepted request is authoritative.
+        Metadata of the first accepted scheduled request is authoritative.
+        Manual mode is accepted at any time, without X-Capture-Slot; it replaces only
+        the latest manual photo and does not update monitoring or notifications.
       security:
         - deviceToken: []
       parameters:
         - in: header
+          name: X-Capture-Mode
+          schema: {type: string, enum: [scheduled, manual], default: scheduled}
+        - in: header
           name: X-Capture-Slot
-          required: true
+          required: false
+          description: Required for scheduled mode; omit for manual mode.
           schema:
             type: string
             format: date-time

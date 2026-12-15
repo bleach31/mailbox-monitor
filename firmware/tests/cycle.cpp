@@ -6,7 +6,9 @@
 
 struct Fake {
     bool rtc=true, arm=true, slot=true, config=true, deadline=true, network=true, clock_write=true, sync=true;
+    bool manual=false;
     time_t now=1800000000;
+    bool manual_wake(){return manual;}
     std::vector<std::string> calls;
     bool read_clock(time_t& t){calls.push_back("read");t=now;return rtc;}
     void set_system_clock(time_t){calls.push_back("set");}
@@ -20,7 +22,7 @@ struct Fake {
     bool synchronize(bool valid,uint32_t){calls.push_back("sync");return sync||valid;}
     time_t system_clock(){return now;}
     bool write_clock(time_t){calls.push_back("write");return clock_write;}
-    void capture_and_upload(time_t,uint32_t){calls.push_back("capture");}
+    void capture_and_upload(time_t,uint32_t,bool is_manual){calls.push_back(is_manual?"manual":"capture");}
     void stop_deadline(){calls.push_back("stop");}
     void disconnect(){calls.push_back("disconnect");}
     void sleep(){calls.push_back("sleep");}
@@ -42,6 +44,9 @@ int main(){
   Fake j;j.rtc=false;j.network=false;run_cycle(j);
   assert(!j.has("write")&&!j.has("capture"));
   Fake k;k.rtc=false;run_cycle(k);assert(k.has("capture")&&k.has("write"));
+  Fake m;m.manual=true;m.slot=false;run_cycle(m);assert(m.has("manual")&&!m.has("capture")&&m.has("arm")&&m.calls.back()=="sleep");
+  Fake n;n.manual=true;n.rtc=false;n.sync=false;run_cycle(n);assert(!n.has("manual")&&n.has("recover"));
+  Fake o;o.manual=true;o.slot=true;run_cycle(o);assert(o.has("manual")&&!o.has("capture"));
   assert(retryable_http(-1)&&retryable_http(408)&&retryable_http(429)&&retryable_http(503));
   assert(!retryable_http(200)&&!retryable_http(301)&&!retryable_http(401)&&!retryable_http(409));
   assert(within_budget(28999,1000)&&!within_budget(29000,1000)&&!within_budget(0,30000));

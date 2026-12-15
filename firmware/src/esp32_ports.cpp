@@ -175,10 +175,12 @@ void upload(camera_fb_t* fb,const char* slot,uint32_t start){
     if(!http.begin(tls,CAPTURE_URL)) return;
     http.addHeader("Authorization",String("Bearer ")+DEVICE_TOKEN);
     http.addHeader("Content-Type","image/jpeg");
-    http.addHeader("X-Capture-Slot",slot);
+    if(slot) http.addHeader("X-Capture-Slot",slot);
+    else http.addHeader("X-Capture-Mode","manual");
     http.addHeader("X-Battery-Mv",String(int(analogReadMilliVolts(BAT)/0.661)));
     http.addHeader("X-Rssi",String(WiFi.RSSI()));
     int code=http.POST(fb->buf,fb->len);http.end();
+    Serial.printf("Capture HTTP: %d\n",code);
     if(code>=200&&code<300) return;
     if(!mailbox::retryable_http(code)) return;
     delay(100);
@@ -195,6 +197,16 @@ void Esp32Ports::initialize(){
   setenv("TZ","UTC0",1);tzset();
   Wire.begin(12,14);Wire.setTimeOut(100);
   analogSetPinAttenuation(BAT,ADC_11db);
+}
+bool Esp32Ports::manual_wake(){
+  // BM8563 AF/TF are latched until cleared by arm_next/arm_recovery.
+  // GPIO37 has no reliable pull-up on this board; do not infer button state
+  // from a floating pin or enable a level-triggered deep-sleep wake on it.
+  uint8_t status=0;
+  bool manual=esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_UNDEFINED &&
+              read_reg(1,&status,1) && !(status&0x0c);
+  Serial.println(manual ? "Manual capture" : "Scheduled/recovery wake");
+  return manual;
 }
 bool Esp32Ports::read_clock(time_t& now){return rtc_time(now);}
 void Esp32Ports::set_system_clock(time_t now){timeval tv{now,0};settimeofday(&tv,nullptr);}
@@ -227,16 +239,16 @@ bool Esp32Ports::synchronize(bool valid,uint32_t start){
 }
 time_t Esp32Ports::system_clock(){return time(nullptr);}
 bool Esp32Ports::write_clock(time_t now){return ::write_clock(now);}
-void Esp32Ports::capture_and_upload(time_t now,uint32_t start){
+void Esp32Ports::capture_and_upload(time_t now,uint32_t start,bool manual){
   char slot[40];
-  if(!valid_slot(now,slot,sizeof(slot))||!remaining(start,1000)||!camera_start()) return;
+  if((!manual && !valid_slot(now,slot,sizeof(slot)))||!remaining(start,1000)||!camera_start()) return;
   for(int i=0;i<3&&remaining(start,1000);i++){
     camera_fb_t* warm=esp_camera_fb_get();
     if(warm) esp_camera_fb_return(warm);
   }
   if(remaining(start,1000)){
     camera_fb_t* fb=esp_camera_fb_get();
-    upload(fb,slot,start);
+    upload(fb,manual ? nullptr : slot,start);
     if(fb) esp_camera_fb_return(fb);
   }
   esp_camera_deinit();

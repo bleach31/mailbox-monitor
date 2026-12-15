@@ -12,12 +12,13 @@ constexpr time_t earliest_valid_epoch=1704067200;
 // An absolute wake must be armed before any blocking capture/network work.
 template<class Ports>
 void run_cycle(Ports& p) {
+    const bool manual=p.manual_wake();
     time_t now=0;
     const bool valid=p.read_clock(now);
     if(valid){
         p.set_system_clock(now);
         if(!p.arm_next(now)){p.arm_recovery();p.sleep();return;}
-        if(!p.scheduled(now)){p.sleep();return;}
+        if(!manual && !p.scheduled(now)){p.sleep();return;}
     }else{
         p.arm_recovery();
     }
@@ -28,8 +29,8 @@ void run_cycle(Ports& p) {
     if(p.connect(start)){
         trusted=p.synchronize(valid,start);
         now=p.system_clock();
-        if(trusted && now>=earliest_valid_epoch && p.scheduled(now)){
-            p.capture_and_upload(now,start);
+        if(trusted && now>=earliest_valid_epoch && (manual || p.scheduled(now))){
+            p.capture_and_upload(now,start,manual);
         }
     }
     // Deadline remains active through cleanup and RTC programming.

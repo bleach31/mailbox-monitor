@@ -6,6 +6,7 @@ namespace mailbox {
 class Esp32Ports {
 public:
     void initialize();
+    bool manual_wake();
     bool read_clock(time_t&);
     void set_system_clock(time_t);
     bool arm_next(time_t);
@@ -19,7 +20,7 @@ public:
     bool synchronize(bool,uint32_t);
     time_t system_clock();
     bool write_clock(time_t);
-    void capture_and_upload(time_t,uint32_t);
+    void capture_and_upload(time_t,uint32_t,bool);
     void disconnect();
     void sleep();
 };

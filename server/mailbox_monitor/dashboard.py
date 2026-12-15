@@ -40,7 +40,7 @@ def render_login():
 def img_url(row):
     return "/mailbox/images/" + quote(row["slot"], safe="")
 
-def render_dashboard(state, latest, today, rows, more, now, number, battery_percent=None):
+def render_dashboard(state, latest, today, rows, more, now, number, battery_percent=None, manual=None):
     local = now.astimezone(JST)
     activated = datetime.fromisoformat(state["activated"]) if state["activated"] else None
     received = {r["slot"] for r in today}
@@ -77,10 +77,14 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
                       stat("電池電圧 (mV)",latest["battery"] if latest else None),
                       stat("推定残量 (%)",battery_percent),
                       stat("Wi-Fi RSSI (dBm)",latest["rssi"] if latest else None)))
+    manual_panel = ""
+    if manual:
+        manual_values = "".join((stat("受信時刻 (JST)",local_time(manual["received"])),stat("電池電圧 (mV)",manual["battery"]),stat("Wi-Fi RSSI (dBm)",manual["rssi"])))
+        manual_panel = f'<h2>手動撮影（テスト）</h2><div class="panel"><p>定時撮影・監視・通知には反映しません。</p><img class="image" alt="手動撮影画像" src="/mailbox/images/manual"><div class="grid">{manual_values}</div></div>'
     return page("Mailbox Monitor", f"""<header><h1>Mailbox Monitor</h1><form action="/mailbox/logout" method="post"><button>ログアウト</button></form></header>
 <div class="panel"><span class="label">最後の画像による判定</span><span class="value">{esc(occupancy.get(state["occupancy"]))}</span>
 <p>通信: {esc(health.get(state["health"]))} / 監視: {"有効" if activated and now>=activated else "開始前"}</p>
 <p>最終正常判定: {esc(occupancy.get(state["last_known"]))} / 判定理由: {esc(reason)}</p>
 {image}<div class="grid">{values}</div></div>
-<h2>本日の撮影状況 (JST)</h2><div class="slots">{"".join(tiles)}</div>
+{manual_panel}<h2>本日の撮影状況 (JST)</h2><div class="slots">{"".join(tiles)}</div>
 <h2>撮影履歴 (30日)</h2><ul>{history}</ul><nav>{prev}<span>{number}</span>{nxt}</nav>""")

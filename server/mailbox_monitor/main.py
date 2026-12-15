@@ -150,8 +150,15 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
                 raise ValueError("invalid metadata")
             return n
         try:
-            result = await run_in_threadpool(service.receive, request.headers.get("x-capture-slot", ""),
-                bytes(data), optional_int("x-battery-mv", 0, 6000), optional_int("x-rssi", -127, 0))
+            mode = request.headers.get("x-capture-mode", "scheduled")
+            raw_slot = request.headers.get("x-capture-slot", "")
+            battery, rssi = optional_int("x-battery-mv", 0, 6000), optional_int("x-rssi", -127, 0)
+            if mode == "manual" and not raw_slot:
+                result = await run_in_threadpool(service.receive_manual, bytes(data), battery, rssi)
+            elif mode == "scheduled":
+                result = await run_in_threadpool(service.receive, raw_slot, bytes(data), battery, rssi)
+            else:
+                raise ValueError("invalid capture mode")
         except (ValueError, OverflowError):
             raise HTTPException(422, "invalid capture")
         if result in {"conflict", "stale"}:
@@ -170,8 +177,9 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
             raise HTTPException(400, "invalid page")
         now = clock()
         state, latest, today, rows, more = await run_in_threadpool(store.dashboard, now, page)
+        manual = await run_in_threadpool(store.latest_manual, now)
         return HTMLResponse(render_dashboard(state, latest, today, rows, more, now, page,
-                                             store.battery_curve.estimate(latest["battery"]) if latest and store.battery_curve else None))
+                                             store.battery_curve.estimate(latest["battery"]) if latest and store.battery_curve else None, manual=manual))
 
     @app.get(PREFIX + "/images/{key}")
     async def get_image(request: Request, key: str):

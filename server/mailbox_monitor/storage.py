@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from .domain import JST, accepts, health_at, slot_key, transition
 from .battery import low_battery_state
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 class Store:
     def __init__(self, path, activated=None, battery_curve=None):
@@ -25,6 +25,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS capture(slot TEXT PRIMARY KEY, received TEXT NOT NULL,
               digest TEXT NOT NULL, jpeg BLOB, battery INTEGER, rssi INTEGER,
               occupancy TEXT NOT NULL, reason TEXT NOT NULL, detector_revision TEXT NOT NULL DEFAULT \'legacy\');
+            CREATE TABLE IF NOT EXISTS manual_capture(id INTEGER PRIMARY KEY CHECK(id=1),
+              received TEXT NOT NULL, digest TEXT NOT NULL, jpeg BLOB NOT NULL, battery INTEGER, rssi INTEGER);
             CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY CHECK(id=1),
               activated TEXT NOT NULL, occupancy TEXT NOT NULL, last_known TEXT NOT NULL,
               health TEXT NOT NULL, battery_health TEXT NOT NULL DEFAULT \'UNKNOWN\');
@@ -185,8 +187,25 @@ class Store:
                 latest["has_image"] = 0
             return state, latest, today, rows[:32], len(rows)>32
 
+    def ingest_manual(self, now, digest, jpeg, battery, rssi):
+        # A single latest test photo, never included in scheduled capture/state.
+        with self.tx() as db:
+            db.execute("INSERT OR REPLACE INTO manual_capture VALUES(1,?,?,?,?,?)",
+                       (slot_key(now),digest,jpeg,battery,rssi))
+        return "accepted"
+
+    def latest_manual(self, now):
+        with self.tx() as db:
+            row = db.execute("SELECT received,battery,rssi FROM manual_capture WHERE received>=?",
+                             (slot_key(now-timedelta(days=30)),)).fetchone()
+            return dict(row) if row else None
+
     def image(self, key, now):
         with self.tx() as db:
+            if key == "manual":
+                row = db.execute("SELECT jpeg FROM manual_capture WHERE received>=?",
+                                 (slot_key(now-timedelta(days=30)),)).fetchone()
+                return row[0] if row else None
             row = db.execute("SELECT jpeg FROM capture WHERE slot=? AND slot>=?",
                              (key, slot_key(now-timedelta(days=30)))).fetchone()
             return row[0] if row else None
@@ -247,6 +266,7 @@ class Store:
 
     def retain(self, now):
         with self.tx() as db:
+            db.execute("DELETE FROM manual_capture WHERE received<?", (slot_key(now-timedelta(days=30)),))
             db.execute("UPDATE capture SET jpeg=NULL WHERE slot<? AND jpeg IS NOT NULL", (slot_key(now-timedelta(days=30)),))
             db.execute("DELETE FROM capture WHERE slot<?", (slot_key(now-timedelta(days=365)),))
             db.execute("DELETE FROM outbox WHERE slot<?", (slot_key(now-timedelta(days=365)),))
