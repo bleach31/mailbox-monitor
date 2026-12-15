@@ -23,3 +23,5 @@
 - Firmware orchestration extracted into a portable cycle policy and ESP32 adapter; tests exercise failed RTC, unscheduled boot, missing configuration, Wi-Fi failure, clock write failure and deadline startup failure. Runtime watchdog and physical power behavior still need hardware validation.
 - Notification retry uses persisted per-row exponential backoff (60 s to 1 h); a failed row does not block later eligible events. Notifications can therefore arrive out of order; event timestamps remain explicit. Acknowledgement is at least once, not exactly once.
 - Python dependency vulnerability audit added to CI; ESP32 dependency review remains open.
+
+- First strict pip-audit failed on Pillow 11.3.0 and Starlette 0.46.2. Update Pillow to 13.0.0 and FastAPI to 0.166.0 with explicit Starlette >=1.3.1,<2. Re-run the audit and all compatibility tests; no advisory suppressions. Dependency resolution/lockfile remains a follow-up.
