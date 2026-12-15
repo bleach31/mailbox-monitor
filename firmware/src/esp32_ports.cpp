@@ -12,6 +12,7 @@
 #include <sys/time.h>
 #include "schedule.h"
 #include "cycle.h"
+#include "rtc_codec.h"
 #include "esp32_ports.h"
 #if __has_include("local_config.h")
 #include "local_config.h"
@@ -29,8 +30,8 @@ bool rtc_armed=false;
 time_t wake_at=0;
 esp_timer_handle_t deadline_timer=nullptr;
 
-uint8_t bcd(int n){return uint8_t((n/10)*16+n%10);}
-int dec(uint8_t n){return (n>>4)*10+(n&15);}
+uint8_t bcd(int n){return mailbox::bcd_encode(n);}
+int dec(uint8_t n){return mailbox::bcd_decode(n);}
 bool read_reg(uint8_t reg,uint8_t* data,size_t count){
   Wire.beginTransmission(RTC); Wire.write(reg);
   if(Wire.endTransmission(false)!=0) return false;
@@ -46,7 +47,7 @@ bool reg(uint8_t address,uint8_t val){return write_reg(address,&val,1);}
 
 bool rtc_time(time_t& out){
   uint8_t r[7];
-  if(!read_reg(2,r,7)||(r[0]&0x80)) return false;
+  if(!read_reg(2,r,7)||!mailbox::rtc_registers_valid(r)) return false;
   tm t{};
   t.tm_sec=dec(r[0]&0x7f);t.tm_min=dec(r[1]&0x7f);t.tm_hour=dec(r[2]&0x3f);
   t.tm_mday=dec(r[3]&0x3f);t.tm_mon=dec(r[5]&0x1f)-1;t.tm_year=100+dec(r[6]);
@@ -60,10 +61,13 @@ bool rtc_time(time_t& out){
          check.tm_min==requested.tm_min && check.tm_sec==requested.tm_sec;
 }
 bool write_clock(time_t now){
-  tm t{};gmtime_r(&now,&t);
+  tm t{};
+  if(!gmtime_r(&now,&t)||t.tm_year<124||t.tm_year>199) return false;
   uint8_t r[]={bcd(t.tm_sec),bcd(t.tm_min),bcd(t.tm_hour),bcd(t.tm_mday),
               uint8_t(t.tm_wday),bcd(t.tm_mon+1),bcd(t.tm_year%100)};
-  return write_reg(2,r,sizeof(r));
+  if(!write_reg(2,r,sizeof(r))) return false;
+  time_t observed=0;
+  return rtc_time(observed)&&observed>=now&&observed-now<=2;
 }
 bool arm_relative(){
   // BM8563 1-minute countdown, used only for invalid RTC recovery.

@@ -25,6 +25,8 @@ jobs:
       - run: /tmp/mailbox-schedule
       - run: g++ -std=c++17 -Wall -Wextra -Werror firmware/tests/cycle.cpp -o /tmp/mailbox-cycle
       - run: /tmp/mailbox-cycle
+      - run: g++ -std=c++17 -Wall -Wextra -Werror firmware/tests/rtc_codec.cpp -o /tmp/mailbox-rtc
+      - run: /tmp/mailbox-rtc
   firmware:
     runs-on: ubuntu-latest
     steps:
