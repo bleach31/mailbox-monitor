@@ -358,7 +358,7 @@ def provision_ntfy(origin, raw, old, reader, reader_password):
         token=state.read_text().strip()
     if not token:
         out=compose("exec","-T","ntfy","ntfy","token","add","mailbox-publisher",ntfy=True,capture=True)
-        found=re.findall(r"tk_[A-Za-z0-9]{29}",out)
+        found=re.findall(r"(?<![-_A-Za-z0-9])tk_[-_A-Za-z0-9]{29}(?![-_A-Za-z0-9])",out)
         if len(set(found))!=1:
             raise Stop("送信用トークンの取得に失敗")
         token=found[0]
@@ -445,8 +445,16 @@ def main():
     wait_http("http://127.0.0.1:18080/mailbox/login",200)
     def verify():
         for endpoint in ["/mailbox/login"] + (["/v1/health"] if local_ntfy else []):
-            code=run("curl","--silent","--show-error","--max-time","10","--resolve",host+":443:127.0.0.1","-o","/dev/null","-w","%{http_code}",origin+endpoint,capture=True)
-            if code!="200":
+            # A successful reload is asynchronous; old workers may still answer briefly.
+            for _ in range(10):
+                try:
+                    code=run("curl","--silent","--show-error","--max-time","3","--resolve",host+":443:127.0.0.1","-o","/dev/null","-w","%{http_code}",origin+endpoint,capture=True)
+                    if code=="200":
+                        break
+                except Stop:
+                    pass
+                time.sleep(1)
+            else:
                 raise Stop("HTTPS応答の確認に失敗: "+endpoint)
     install_nginx(changes,files,verify)
     print("WebUI:",origin+"/mailbox/")
