@@ -17,6 +17,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY CHECK(id=1),
               activated TEXT NOT NULL, occupancy TEXT NOT NULL, last_known TEXT NOT NULL,
               health TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS viewer_session(digest TEXT PRIMARY KEY, expires TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY, event TEXT NOT NULL,
               slot TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0, UNIQUE(event,slot));
             """)
@@ -102,8 +103,26 @@ class Store:
         with self.tx() as db:
             db.execute("UPDATE outbox SET sent=1 WHERE id=?", (item_id,))
 
+    def create_session(self, digest, now, expires):
+        with self.tx() as db:
+            db.execute("DELETE FROM viewer_session WHERE expires<=?", (slot_key(now),))
+            # Keep a bounded number of sessions; refuse rather than silently revoke others.
+            if db.execute("SELECT count(*) FROM viewer_session").fetchone()[0] >= 64:
+                raise ValueError("too many active sessions")
+            db.execute("INSERT INTO viewer_session VALUES(?,?)", (digest, slot_key(expires)))
+
+    def session_valid(self, digest, now):
+        with self.tx() as db:
+            return db.execute("SELECT 1 FROM viewer_session WHERE digest=? AND expires>?",
+                              (digest, slot_key(now))).fetchone() is not None
+
+    def revoke_session(self, digest):
+        with self.tx() as db:
+            db.execute("DELETE FROM viewer_session WHERE digest=?", (digest,))
+
     def retain(self, now):
         with self.tx() as db:
             db.execute("UPDATE capture SET jpeg=NULL WHERE slot<? AND jpeg IS NOT NULL", (slot_key(now-timedelta(days=30)),))
             db.execute("DELETE FROM capture WHERE slot<?", (slot_key(now-timedelta(days=365)),))
             db.execute("DELETE FROM outbox WHERE sent=1 AND slot<?", (slot_key(now-timedelta(days=365)),))
+            db.execute("DELETE FROM viewer_session WHERE expires<=?", (slot_key(now),))

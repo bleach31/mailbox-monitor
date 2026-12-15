@@ -38,22 +38,24 @@ def test_authenticated_ingestion(tmp_path):
     clock = lambda: dt(8,1)
     s = Store(tmp_path/"db",dt(8))
     app = create_app(s,"d"*32,"v"*32,clock=clock)
-    client = TestClient(app)
+    client = TestClient(app, base_url="https://testserver", follow_redirects=False)
     endpoint = "/mailbox/api/v1/captures"
     image = BytesIO()
     Image.new("RGB",(64,64)).save(image,"JPEG")
     body = image.getvalue()
     headers = {"Authorization":"Bearer "+"d"*32,"Content-Type":"image/jpeg","X-Capture-Slot":slot_key(dt(8))}
     assert client.post(endpoint,content=body).status_code == 401
-    assert client.get("/mailbox/").status_code == 401
+    assert client.get("/mailbox/").status_code == 303
     assert client.post(endpoint,content=b"bad",headers=headers).status_code == 422
     assert client.post(endpoint,content=body,headers=headers).json()["status"] == "accepted"
     assert client.post(endpoint,content=body,headers=headers).json()["status"] == "duplicate"
     assert client.post(endpoint,content=body+b"extra",headers=headers).status_code == 409
-    assert client.get("/mailbox/",auth=("viewer","v"*32)).status_code == 200
     path = "/mailbox/images/"+slot_key(dt(8))
     assert client.get(path).status_code == 401
-    assert client.get(path,auth=("viewer","v"*32)).headers["content-type"] == "image/jpeg"
+    login = client.post("/mailbox/login", data={"user":"viewer","password":"v"*32},headers={"Origin":"https://testserver"})
+    assert login.status_code == 303
+    assert client.get("/mailbox/").status_code == 200
+    assert client.get(path).headers["content-type"] == "image/jpeg"
     assert s.snapshot()[0]["occupancy"] == "UNKNOWN"
 
 
@@ -97,13 +99,42 @@ def test_retention_and_stale(tmp_path):
 
 def test_api_rejects_cross_role_and_bad_metadata(tmp_path):
     s = Store(tmp_path/"db",dt(8))
-    client = TestClient(create_app(s,"d"*32,"v"*32,clock=lambda:dt(8,1)))
+    client = TestClient(create_app(s,"d"*32,"v"*32,clock=lambda:dt(8,1)),base_url="https://testserver",follow_redirects=False)
     endpoint = "/mailbox/api/v1/captures"
     headers = {"Authorization":"Bearer "+"d"*32,"Content-Type":"image/jpeg","X-Capture-Slot":slot_key(dt(8))}
-    assert client.get("/mailbox/",headers={"Authorization":headers["Authorization"]}).status_code == 401
+    assert client.get("/mailbox/",headers={"Authorization":headers["Authorization"]}).status_code == 303
     assert client.post(endpoint,content=b"x",auth=("viewer","v"*32)).status_code == 401
     assert client.post(endpoint,content=b"x"*524289,headers=headers).status_code == 413
     assert client.post(endpoint,content=b"x",headers={**headers,"X-Rssi":"1"}).status_code == 422
-    response = client.get("/mailbox/",auth=("viewer","v"*32))
+    client.post("/mailbox/login",data={"user":"viewer","password":"v"*32},headers={"Origin":"https://testserver"})
+    assert client.post(endpoint,content=b"x").status_code == 401
+    response = client.get("/mailbox/")
     assert response.headers["cache-control"] == "no-store"
     assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+
+
+def test_sessions_csrf_expiry_revocation(tmp_path):
+    from mailbox_monitor.auth import COOKIE
+    now = [dt(8)]
+    client = TestClient(create_app(Store(tmp_path/"db"),"d"*32,"v"*32,clock=lambda:now[0]),
+                        base_url="https://testserver", follow_redirects=False)
+    data = {"user":"viewer","password":"v"*32}
+    origin = {"Origin":"https://testserver"}
+    assert client.post("/mailbox/login",data=data).status_code == 403
+    assert client.post("/mailbox/login",data=data,headers={"Origin":"https://evil.invalid"}).status_code == 403
+    assert client.post("/mailbox/login",data={**data,"password":"wrong"},headers=origin).status_code == 401
+    response = client.post("/mailbox/login",data=data,headers=origin)
+    assert response.status_code == 303
+    cookie = response.headers["set-cookie"].lower()
+    assert all(x in cookie for x in ("secure","httponly","samesite=strict","path=/mailbox/"))
+    old = client.cookies[COOKIE]
+    assert client.get("/mailbox/").status_code == 200
+    assert client.post("/mailbox/logout").status_code == 403
+    assert client.get("/mailbox/").status_code == 200
+    assert client.post("/mailbox/logout",headers=origin).status_code == 303
+    client.cookies.set(COOKIE,old,path="/mailbox/",domain="testserver.local")
+    assert client.get("/mailbox/").status_code == 303
+    client.cookies.clear()
+    client.post("/mailbox/login",data=data,headers=origin)
+    now[0] += timedelta(hours=12)
+    assert client.get("/mailbox/").status_code == 303

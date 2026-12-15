@@ -18,3 +18,6 @@ No production deployment, no physical device flash.
 - Added tests for night boundary, enrollment, retention, cross-role authentication and body limits.
 - RTC fail-safe keeps power latched on programming failure; absolute alarm readback and actual NTP sync wait added. Hardware verification still mandatory.
 - Security gate: same-origin sibling applications are not isolated; dedicated hostname preferred, otherwise audit every sibling. Basic auth remains a read-only staging choice.
+
+## Review round 2
+- Viewer session implementation replaces Basic auth. Authenticated image access, credential-role separation, logout, expiry, CSRF Origin check and cookie flags covered by tests. Password rotation/session revocation and proxy throttling remain deployment gates.
