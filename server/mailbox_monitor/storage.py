@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from .domain import JST, accepts, health_at, slot_key, transition
 from .battery import low_battery_state
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 class Store:
     def __init__(self, path, activated=None, battery_curve=None):
