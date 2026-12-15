@@ -72,10 +72,9 @@ sudo docker compose -p mailbox-ntfy exec ntfy ntfy user add mailbox-publisher
 sudo docker compose -p mailbox-ntfy exec ntfy ntfy user add mailbox-reader
 sudo docker compose -p mailbox-ntfy exec ntfy ntfy access mailbox-publisher mailbox-events wo
 sudo docker compose -p mailbox-ntfy exec ntfy ntfy access mailbox-reader mailbox-events ro
-sudo docker compose -p mailbox-ntfy exec ntfy ntfy token add mailbox-publisher
 ```
 
-リリースで構文が変わった場合はCLIヘルプを確認する。送信用トークンはMailboxサーバーの非公開環境設定だけに保管する。閲覧者はntfyアプリにログインして mailbox-events を購読する。購読者に送信権限を、送信者に購読権限を与えない。デフォルト拒否を必須とし、添付キャッシュを有効にしない。私的な画像・住所を送信しない。
+リリースで構文が変わった場合はCLIヘルプを確認する。送信用トークンは[サーバー導入手順のステップ1](../README.md#1-2-通知も使う場合任意)で発行し、Mailboxサーバーの非公開環境設定だけに保管する。閲覧者はntfyアプリにログインして mailbox-events を購読する。購読者に送信権限を、送信者に購読権限を与えない。デフォルト拒否を必須とし、添付キャッシュを有効にしない。私的な画像・住所を送信しない。
 
 ## 受入試験
 
