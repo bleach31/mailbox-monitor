@@ -133,18 +133,23 @@ class Store:
         db.execute("UPDATE state SET occupancy=?,last_known=? WHERE id=1", (occupancy, known))
         if active and event:
             self.enqueue(db, event, key)
+        self.check_battery(db,battery,key)
         if active:
-            if self.battery_curve:
-                health, alert = low_battery_state(state["battery_health"],self.battery_curve.estimate(battery))
-                db.execute("UPDATE state SET battery_health=? WHERE id=1",(health,))
-                if alert:
-                    self.enqueue(db,"low_battery",key)
             if was_offline:
                 # Keep historical rows and uniqueness; do not claim they were sent.
                 db.execute("UPDATE outbox SET cancelled=1 WHERE event=\'offline\' AND sent=0 AND slot<=?", (key,))
                 self.enqueue(db, "recovered", key)
             db.execute("UPDATE state SET health='NORMAL' WHERE id=1")
         return "accepted"
+
+    def check_battery(self, db, battery, key):
+        previous = db.execute("SELECT battery_health FROM state WHERE id=1").fetchone()[0]
+        percent = self.battery_curve.estimate(battery) if self.battery_curve else None
+        health, alert = low_battery_state(previous,percent,battery)
+        if health != previous:
+            db.execute("UPDATE state SET battery_health=? WHERE id=1",(health,))
+        if alert:
+            self.enqueue(db,"low_battery",key)
 
     @staticmethod
     def enqueue(db, event, key):
@@ -192,6 +197,7 @@ class Store:
         with self.tx() as db:
             db.execute("INSERT OR REPLACE INTO manual_capture VALUES(1,?,?,?,?,?)",
                        (slot_key(now),digest,jpeg,battery,rssi))
+            self.check_battery(db,battery,slot_key(now))
         return "accepted"
 
     def latest_manual(self, now):

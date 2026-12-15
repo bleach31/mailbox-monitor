@@ -32,11 +32,12 @@ def load_curve(raw):
         raise ValueError("invalid battery curve")
     return BatteryCurve(tuple(tuple(p) for p in points))
 
-def low_battery_state(previous,percent):
-    if percent is None:
-        return previous,False
-    if percent<=20:
+def low_battery_state(previous,percent,mv=None):
+    valid_mv = mv is not None and 0 <= mv <= 4500
+    if (valid_mv and mv <= 3600) or (percent is not None and percent <= 20):
         return "LOW",previous!="LOW"
-    if percent>=30:
+    if previous=="LOW" and (not valid_mv or mv>=3700) and (percent is None or percent>=30) and (valid_mv or percent is not None):
+        return "NORMAL",False
+    if previous!="LOW" and percent is not None and percent>=30 and (not valid_mv or mv>=3700):
         return "NORMAL",False
     return previous,False

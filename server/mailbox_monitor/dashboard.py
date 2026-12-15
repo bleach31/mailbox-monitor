@@ -81,11 +81,12 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
     manual_panel = ""
     if manual:
         manual_values = "".join((stat("受信時刻 (JST)",local_time(manual["received"])),stat("電池電圧 (mV)",manual["battery"]),stat("Wi-Fi RSSI (dBm)",manual["rssi"])))
-        manual_panel = f'<h2>手動撮影（テスト）</h2><div class="panel"><p>定時撮影・監視・通知には反映しません。</p><img class="image" alt="手動撮影画像（暗部補正）" src="/mailbox/images/manual?view=bright"><p class="label">暗部補正表示 · <a href="/mailbox/images/manual">補正前の画像</a></p><div class="grid">{manual_values}</div></div>'
+        manual_panel = f'<h2>手動撮影（テスト）</h2><div class="panel"><p>定時撮影・郵便物判定・未着監視には反映しません。低電圧の充電警告のみ通知します。</p><img class="image" alt="手動撮影画像（暗部補正）" src="/mailbox/images/manual?view=bright"><p class="label">暗部補正表示 · <a href="/mailbox/images/manual">補正前の画像</a></p><div class="grid">{manual_values}</div></div>'
+    battery_warning = '<p class="panel">電池電圧低下：充電してください。</p>' if state.get("battery_health")=="LOW" else ""
     return page("Mailbox Monitor", f"""<header><h1>Mailbox Monitor</h1><form action="/mailbox/logout" method="post"><button>ログアウト</button></form></header>
 <div class="panel"><span class="label">最後の画像による判定</span><span class="value">{esc(occupancy.get(state["occupancy"]))}</span>
 <p>通信: {esc(health.get(state["health"]))} / 監視: {"有効" if activated and now>=activated else "開始前"}</p>
 <p>最終正常判定: {esc(occupancy.get(state["last_known"]))} / 判定理由: {esc(reason)}</p>
 {image}<div class="grid">{values}</div></div>
-{manual_panel}<h2>本日の撮影状況 (JST)</h2><div class="slots">{"".join(tiles)}</div>
+{battery_warning}{manual_panel}<h2>本日の撮影状況 (JST)</h2><div class="slots">{"".join(tiles)}</div>
 <h2>撮影履歴 (30日)</h2><ul>{history}</ul><nav>{prev}<span>{number}</span>{nxt}</nav>""")

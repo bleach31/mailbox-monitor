@@ -6,6 +6,8 @@ namespace mailbox {
 class Esp32Ports {
 public:
     void initialize();
+    bool battery_safe();
+    void low_battery_shutdown();
     bool manual_wake();
     bool read_clock(time_t&);
     void set_system_clock(time_t);

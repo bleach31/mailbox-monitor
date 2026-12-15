@@ -7,6 +7,9 @@
 struct Fake {
     bool rtc=true, arm=true, slot=true, config=true, deadline=true, network=true, clock_write=true, sync=true;
     bool manual=false;
+    int checks=0, fail_check=0;
+    bool battery_safe(){return ++checks!=fail_check;}
+    void low_battery_shutdown(){calls.push_back("cutoff");}
     time_t now=1800000000;
     bool manual_wake(){return manual;}
     std::vector<std::string> calls;
@@ -47,6 +50,15 @@ int main(){
   Fake m;m.manual=true;m.slot=false;run_cycle(m);assert(m.has("manual")&&!m.has("capture")&&m.has("arm")&&m.calls.back()=="sleep");
   Fake n;n.manual=true;n.rtc=false;n.sync=false;run_cycle(n);assert(!n.has("manual")&&n.has("recover"));
   Fake o;o.manual=true;o.slot=true;run_cycle(o);assert(o.has("manual")&&!o.has("capture"));
+  for(int i=1;i<=4;i++){
+    Fake low;low.fail_check=i;run_cycle(low);
+    assert(low.calls.back()=="cutoff"&&!low.has("sleep")&&!low.has("write"));
+    if(i==1) assert(!low.has("arm")&&!low.has("connect"));
+    if(i<=3) assert(!low.has("capture"));
+  }
+  Fake low_manual;low_manual.manual=true;low_manual.slot=false;low_manual.fail_check=3;run_cycle(low_manual);
+  assert(low_manual.has("cutoff")&&!low_manual.has("manual"));
+  static_assert(!battery_safe_mv(3400)&&!battery_safe_mv(0)&&battery_safe_mv(3401));
   static_assert(next_test_capture(1800000000)==1800000060);
   static_assert(next_test_capture(1800000059)==1800000060);
   static_assert(next_test_capture(1800000060)==1800000120);

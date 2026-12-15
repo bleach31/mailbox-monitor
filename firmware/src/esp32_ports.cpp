@@ -9,6 +9,7 @@
 #include <driver/gpio.h>
 #include <esp_sntp.h>
 #include <atomic>
+#include <algorithm>
 #include <time.h>
 #include <sys/time.h>
 #include "schedule.h"
@@ -151,6 +152,32 @@ bool start_deadline(){
 void stop_deadline(){
   if(deadline_timer){esp_timer_stop(deadline_timer);esp_timer_delete(deadline_timer);deadline_timer=nullptr;}
 }
+int battery_mv(){
+  int samples[5];
+  for(auto& mv:samples){mv=int(analogReadMilliVolts(BAT)/0.661);delay(5);}
+  std::sort(samples,samples+5);
+  return samples[2];
+}
+void low_battery_shutdown_now(){
+  if(sleep_claimed.exchange(true)){for(;;) delay(10);}
+  stop_deadline();
+  digitalWrite(LED,LOW);
+  // Independent attempts: stop countdown and clear interrupt enables/flags.
+  const bool timer_ok=reg(0x0e,0);
+  const bool status_ok=reg(1,0);
+  uint8_t timer=0xff,status=0xff;
+  const bool timer_read=read_reg(0x0e,&timer,1);
+  const bool status_read=read_reg(1,&status,1);
+  const bool disarmed=timer_ok&&status_ok&&timer_read&&status_read&&!(timer&0x80)&&!(status&0x1f);
+  rtc_armed=false;wake_at=0;
+  Serial.println(disarmed ? "LOW BATTERY: RTC disabled; charge and restart" :
+                            "LOW BATTERY: RTC disable unconfirmed; sleeping without ESP wake");
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+  digitalWrite(HOLD,LOW);
+  gpio_hold_en(GPIO_NUM_33);
+  gpio_deep_sleep_hold_en();
+  esp_deep_sleep_start();
+}
 bool valid_slot(time_t now,char* slot,size_t size){
   time_t local=now+JST_SECONDS;tm t{};gmtime_r(&local,&t);
   if(!mailbox::scheduled_second(t.tm_hour*3600+t.tm_min*60+t.tm_sec)) return false;
@@ -218,7 +245,9 @@ void upload(camera_fb_t* fb,const char* slot,uint32_t start){
     http.addHeader("Content-Type","image/jpeg");
     if(slot) http.addHeader("X-Capture-Slot",slot);
     else http.addHeader("X-Capture-Mode","manual");
-    http.addHeader("X-Battery-Mv",String(int(analogReadMilliVolts(BAT)/0.661)));
+    const int mv=battery_mv();
+    if(!mailbox::battery_safe_mv(mv)){http.end();low_battery_shutdown_now();return;}
+    http.addHeader("X-Battery-Mv",String(mv));
     http.addHeader("X-Rssi",String(WiFi.RSSI()));
     int code=http.POST(fb->buf,fb->len);http.end();
     Serial.printf("Capture HTTP: %d\n",code);
@@ -239,6 +268,12 @@ void Esp32Ports::initialize(){
   Wire.begin(12,14);Wire.setTimeOut(100);
   analogSetPinAttenuation(BAT,ADC_11db);
 }
+bool Esp32Ports::battery_safe(){
+  const int mv=battery_mv();
+  Serial.printf("Battery: %d mV\n",mv);
+  return battery_safe_mv(mv);
+}
+void Esp32Ports::low_battery_shutdown(){low_battery_shutdown_now();}
 bool Esp32Ports::manual_wake(){
   if(test_mode){Serial.println("TEST MODE: one-minute manual capture");return true;}
   // BM8563 AF/TF are latched until cleared by arm_next/arm_recovery.
@@ -263,7 +298,10 @@ bool Esp32Ports::start_deadline(){return ::start_deadline();}
 void Esp32Ports::stop_deadline(){::stop_deadline();}
 bool Esp32Ports::connect(uint32_t start){
   WiFi.mode(WIFI_STA);WiFi.persistent(false);WiFi.begin(WIFI_SSID,WIFI_PASSWORD);
-  while(WiFi.status()!=WL_CONNECTED&&remaining(start,22000)) delay(100);
+  while(WiFi.status()!=WL_CONNECTED&&remaining(start,22000)){
+    if(!battery_safe_mv(battery_mv())){low_battery_shutdown_now();return false;}
+    delay(100);
+  }
   return WiFi.status()==WL_CONNECTED;
 }
 bool Esp32Ports::synchronize(bool valid,uint32_t start){
@@ -296,6 +334,7 @@ void Esp32Ports::capture_and_upload(time_t now,uint32_t start,bool manual){
   camera_fb_t* fb=nullptr;
   int frames=0;
   while(remaining(start,upload_reserve_ms)){
+    if(!battery_safe_mv(battery_mv())){low_battery_shutdown_now();return;}
     fb=esp_camera_fb_get();
     if(!fb) break;
     ++frames;
@@ -303,9 +342,13 @@ void Esp32Ports::capture_and_upload(time_t now,uint32_t start,bool manual){
        !remaining(start,upload_reserve_ms+2000)) break;
     esp_camera_fb_return(fb);fb=nullptr;
   }
-  if(!fb && remaining(start,upload_reserve_ms)) fb=esp_camera_fb_get();
+  if(!fb && remaining(start,upload_reserve_ms)){
+    if(!battery_safe_mv(battery_mv())){low_battery_shutdown_now();return;}
+    fb=esp_camera_fb_get();
+  }
   // No light is needed while logging, uploading or retrying the JPEG.
   digitalWrite(LED,LOW);
+  if(!battery_safe_mv(battery_mv())){low_battery_shutdown_now();return;}
   if(fb){
     sensor_t* s=esp_camera_sensor_get();
     if(s && s->id.PID==OV3660_PID){
