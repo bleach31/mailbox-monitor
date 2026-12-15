@@ -55,3 +55,55 @@ def test_authenticated_ingestion(tmp_path):
     assert client.get(path).status_code == 401
     assert client.get(path,auth=("viewer","v"*32)).headers["content-type"] == "image/jpeg"
     assert s.snapshot()[0]["occupancy"] == "UNKNOWN"
+
+
+def test_schedule_boundary_and_night(tmp_path):
+    from mailbox_monitor.domain import accepts, health_at
+    assert accepts(dt(8), dt(8))
+    assert not accepts(dt(8), dt(8,5))
+    s = Store(tmp_path/"db", dt(20))
+    s.ingest(dt(20),dt(20),"a",b"x",None,None,"UNKNOWN","test")
+    s.ingest(dt(21),dt(21),"b",b"x",None,None,"UNKNOWN","test")
+    tomorrow = dt(8)+timedelta(days=1)
+    s.monitor(tomorrow-timedelta(minutes=1))
+    assert s.snapshot()[0]["health"] == "NORMAL"
+    s.monitor(tomorrow+timedelta(minutes=5))
+    assert s.snapshot()[0]["health"] == "DEGRADED"
+    s.monitor(tomorrow+timedelta(hours=2,minutes=5))
+    assert s.snapshot()[0]["health"] == "OFFLINE"
+
+def test_explicit_enrollment(tmp_path):
+    path = tmp_path/"db"
+    s = Store(path)
+    s.monitor(dt(21,5))
+    assert s.snapshot()[0]["health"] == "UNKNOWN"
+    assert s.pending() is None
+    s = Store(path,dt(20))
+    s.monitor(dt(21,5))
+    assert s.pending()["event"] == "offline"
+    s = Store(path,dt(21))
+    assert s.snapshot()[0]["activated"] == slot_key(dt(20))
+
+def test_retention_and_stale(tmp_path):
+    s = Store(tmp_path/"db",dt(8))
+    s.ingest(dt(10),dt(10),"a",b"x",None,None,"UNKNOWN","test")
+    assert s.ingest(dt(8),dt(8),"b",b"x",None,None,"EMPTY","test") == "stale"
+    assert s.image(slot_key(dt(10)),dt(10)+timedelta(days=30)) == b"x"
+    assert s.image(slot_key(dt(10)),dt(10)+timedelta(days=31)) is None
+    s.retain(dt(10)+timedelta(days=31))
+    assert s.snapshot()[1][0]["has_image"] == 0
+    s.retain(dt(10)+timedelta(days=366))
+    assert not s.snapshot()[1]
+
+def test_api_rejects_cross_role_and_bad_metadata(tmp_path):
+    s = Store(tmp_path/"db",dt(8))
+    client = TestClient(create_app(s,"d"*32,"v"*32,clock=lambda:dt(8,1)))
+    endpoint = "/mailbox/api/v1/captures"
+    headers = {"Authorization":"Bearer "+"d"*32,"Content-Type":"image/jpeg","X-Capture-Slot":slot_key(dt(8))}
+    assert client.get("/mailbox/",headers={"Authorization":headers["Authorization"]}).status_code == 401
+    assert client.post(endpoint,content=b"x",auth=("viewer","v"*32)).status_code == 401
+    assert client.post(endpoint,content=b"x"*524289,headers=headers).status_code == 413
+    assert client.post(endpoint,content=b"x",headers={**headers,"X-Rssi":"1"}).status_code == 422
+    response = client.get("/mailbox/",auth=("viewer","v"*32))
+    assert response.headers["cache-control"] == "no-store"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]

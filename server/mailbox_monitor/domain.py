@@ -32,6 +32,20 @@ def due_slots(now, activated, limit=2):
                   if s >= activated and s + GRACE <= now]
     return sorted(candidates)[-limit:]
 
+def health_at(now, activated, latest):
+    """Consecutive expired slots, never count unscheduled night hours."""
+    if activated is None:
+        return "UNKNOWN", None
+    due = due_slots(now, activated)
+    if not due:
+        return ("NORMAL" if latest is not None else "UNKNOWN"), None
+    missing = sum(1 for s in due if latest is None or s > latest)
+    return ("OFFLINE" if missing >= 2 else "DEGRADED" if missing else "NORMAL"), due[-1]
+
+def accepts(slot, now):
+    # Half-open interval: no race between deadline and monitor.
+    return slot <= now < slot + GRACE
+
 class Occupancy(StrEnum):
     EMPTY = "EMPTY"
     OCCUPIED = "OCCUPIED"

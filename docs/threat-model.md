@@ -9,3 +9,6 @@ Assets: private mailbox images, credentials, household patterns and existing ser
 - Bind backend loopback; non-root container, persistent volume; proxy only /mailbox/, do not alter existing services automatically.
 - Physical device theft exposes provisioned secrets unless flash encryption/secure boot configured; not production-ready. No OTA initially.
 - Gate: verify TLS chain, proxy route/limits, auth bypass, actual dark scene, RTC power cycling, consumption, backup/restore, retention and ntfy ACL before deployment.
+
+- Same-origin sibling service risk: JavaScript served from /minecraft/ can read /mailbox/ with the viewer's browser credentials; path-based routing is not an origin boundary. For independent security isolation, use a dedicated hostname (preferred), or explicitly audit and trust all content on the shared origin. Never claim cookie Path or CSP alone isolates siblings. Production deployment remains blocked until this is resolved.
+- SQLite secure_delete and logical retention are best effort, not forensic erasure (backups, filesystem and disk snapshots need independent retention).

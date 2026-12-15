@@ -1,3 +1,5 @@
 # Staging only
 
 Copy .env.example to .env, set independent random credentials (at least 24 characters; e.g. openssl rand -hex 32). Run docker compose up --build from deploy/. The app listens on host loopback 18080. Existing proxy must preserve /mailbox/ path, enforce HTTPS, body <=512 KiB, request timeouts and rate limits. Do not expose 18080 or modify existing routes. Verify authorization, path routing, non-root volume permissions, TLS, backup, and ARM64 build first. Configure private ntfy ACL and token separately; no images attached. This is not a production deployment recipe until verification is completed.
+
+For staging, leave MONITOR_START_SLOT unset. To enable monitoring, choose the first intended schedule slot in canonical JST format and restart. Activation is persisted; changing the environment alone does not change an existing activation. Shared-host sibling paths are not separate browser security origins; use a distinct hostname or explicitly audit all siblings before exposing private images. Backup retention must be configured separately.

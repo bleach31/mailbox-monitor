@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.security import HTTPBasic
 from starlette.concurrency import run_in_threadpool
 from .application import CaptureService
-from .domain import next_slot, slot_key
+from .domain import next_slot, slot_key, parse_slot
 from .imaging import MAX_BYTES, detect, validate_jpeg
 from .storage import Store
 
@@ -33,16 +33,19 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
 
     async def worker():
         while True:
-            try:
-                await run_in_threadpool(store.monitor, clock())
-                await run_in_threadpool(store.retain, clock())
-                if notify:
+            for label, operation in (("monitor", store.monitor), ("retention", store.retain)):
+                try:
+                    await run_in_threadpool(operation, clock())
+                except Exception:
+                    log.warning("%s operation failed", label)
+            if notify:
+                try:
                     item = await run_in_threadpool(store.pending)
                     if item:
                         await run_in_threadpool(notify, item)
                         await run_in_threadpool(store.mark_sent, item["id"])
-            except Exception:
-                log.warning("monitor/outbox operation failed")
+                except Exception:
+                    log.warning("notification operation failed")
             await asyncio.sleep(60)
 
     @asynccontextmanager
@@ -80,10 +83,14 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
         if request.headers.get("content-type", "").split(";")[0].lower() != "image/jpeg":
             raise HTTPException(415, "JPEG required")
         data = bytearray()
-        async for chunk in request.stream():
-            if len(data) + len(chunk) > MAX_BYTES:
-                raise HTTPException(413, "image too large")
-            data.extend(chunk)
+        try:
+            async with asyncio.timeout(10):
+                async for chunk in request.stream():
+                    if len(data) + len(chunk) > MAX_BYTES:
+                        raise HTTPException(413, "image too large")
+                    data.extend(chunk)
+        except TimeoutError:
+            raise HTTPException(408, "upload deadline exceeded")
         def optional_int(name, lo, hi):
             value = request.headers.get(name)
             if value is None:
@@ -97,7 +104,7 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
                 bytes(data), optional_int("x-battery-mv", 0, 6000), optional_int("x-rssi", -127, 0))
         except (ValueError, OverflowError):
             raise HTTPException(422, "invalid capture")
-        if result == "conflict":
+        if result in {"conflict", "stale"}:
             raise HTTPException(409, "slot already contains different image")
         return {"status": result}
 
@@ -121,7 +128,7 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
     @app.get(PREFIX + "/images/{key}")
     async def get_image(request: Request, key: str):
         await viewer(request)
-        data = await run_in_threadpool(store.image, key)
+        data = await run_in_threadpool(store.image, key, clock())
         if data is None:
             raise HTTPException(404, "not found")
         return Response(data, media_type="image/jpeg")
@@ -150,4 +157,6 @@ def from_env():
     url = os.environ.get("NTFY_URL")
     send = notifier(url, os.environ["NTFY_TOKEN"], os.environ["DASHBOARD_URL"]) if url else None
     path = Path(os.environ.get("DB_PATH", "/data/mailbox.sqlite"))
-    return create_app(Store(path, clock()), token, password, os.environ.get("VIEWER_USER", "viewer"), clock, send)
+    activation = os.environ.get("MONITOR_START_SLOT")
+    start = parse_slot(activation) if activation else None
+    return create_app(Store(path, start), token, password, os.environ.get("VIEWER_USER", "viewer"), clock, send)
