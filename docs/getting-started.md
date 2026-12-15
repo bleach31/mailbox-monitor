@@ -2,15 +2,15 @@
 
 [トップに戻る](../README.md) ｜ [日常の使い方](user-guide.md)
 
-このガイドはOracle A1とWindows PC、Timer Camera Fがある利用者向け。最初のゴールは**スマホのブラウザーに実際の撮影画像が表示されること**。認識と通知は後で有効化できる。
+このガイドはLinuxサーバー（Oracle A1など）、Windows PC、Timer Camera Fがある利用者向け。最初のゴールは**スマホのブラウザーに実際の撮影画像が表示されること**。認識と通知は後で有効化できる。
 
-> 現在は試作段階。カメラ書き込みは最新CIのファームウェアビルドが合格したコミットで実施する。本書の手順は実環境では未実施。
+> 現在は試作段階。カメラ書き込みは最新CIのファームウェアビルドが合格したコミットで実施する。実機・公開環境の受入確認は利用者の環境で行う。
 
 ## 準備するもの
 
 | 用意するもの | 用途 |
 |---|---|
-| Oracle A1、SSH接続、Docker Compose v2 | サーバー |
+| Linuxサーバー、SSH接続、Docker Compose v2 | サーバー |
 | 既存リバースプロキシ・HTTPS証明書 | 安全な外部接続 |
 | Windows PC、Git、Python、USBデータケーブル | カメラ設定 |
 | Timer Camera F、2.4GHz Wi-Fi | 撮影 |
@@ -30,15 +30,15 @@
 | 閲覧認証 | VIEWER_USER / VIEWER_PASSWORD | デバイストークンと別 |
 | ntfy | NTFY_URL / NTFY_TOKEN | 非公開トピックと送信用トークン |
 
-## 1. Oracle A1で起動する
+## 1. Linuxサーバーで起動する
 
-SSHでA1へ接続し、[サーバー導入手順](../deploy/README.md#1-サーバーを起動する)のコマンドを順に実行する。最初は監視開始、ntfy、校正を設定しない。
+SSHでサーバーへ接続し、[サーバー導入手順](../deploy/README.md#1-サーバーを起動する)のコマンドを順に実行する。最初は監視開始、ntfy、校正を設定しない。
 
 - [ ] Dockerコンテナが起動し、ループバックの /mailbox/login がHTTP 200を返す。
 
 ## 2. HTTPS経由でログインする
 
-[既存プロキシへの接続手順](../deploy/README.md#2-httpsでアクセスする)に従う。Minecraftと同じオリジンを使う場合は兄弟サービスの信頼条件を確認し、独立した安全性が必要なら別ホスト名を使う。既存ルートを上書きしない。
+[既存プロキシへの接続手順](../deploy/README.md#2-httpsでアクセスする)に従う。専用ホスト名を推奨する。既存サービスとオリジンを共用する場合は全サービスの信頼条件を確認するまで私的画像を扱わない。既存ルートを上書きしない。
 
 - [ ] スマホでHTTPSの /mailbox/ を開くとログイン画面が出る。
 - [ ] 閲覧用パスワードでログインできる。
@@ -88,12 +88,12 @@ sequenceDiagram
 
 ## 6. 通知・運用監視を始める
 
-[ntfy導入手順](../deploy/ntfy/README.md)で非公開トピックを用意し、スマホで購読。A1のdeploy/.envに通知設定を追加する。MONITOR_START_SLOTは、これから迎える実際の撮影予定枠を指定する（例：2026-12-16T08:00:00+09:00、日付は変更すること）。一度登録された開始時刻はDBに保持される。
+[ntfy導入手順](../deploy/ntfy/README.md)で非公開トピックを用意し、スマホで購読。サーバーのdeploy/.envにNTFY_URL（通知先トピック）とNTFY_TOKEN（送信用トークン）を追加する。トークンは[発行手順](../deploy/ntfy/README.md#2-権限を設定する)で取得する。通知から開くURLはPUBLIC_ORIGINから自動生成される。MONITOR_START_SLOTは、これから迎える実際の撮影予定枠を指定する（例：2026-12-16T08:00:00+09:00、日付は変更すること）。一度登録された開始時刻はDBに保持される。
 
 ```bash
 # A1: deploy/ で実行。環境変数の変更には再作成が必要。
-docker compose -p mailbox-monitor up -d
-docker compose -p mailbox-monitor ps
+sudo docker compose -p mailbox-monitor up -d
+sudo docker compose -p mailbox-monitor ps
 ```
 
 - [ ] 非公開トピックの試験通知がスマホに届く。
