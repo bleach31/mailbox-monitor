@@ -199,7 +199,7 @@ sudo docker compose -p mailbox-monitor -f compose.yaml -f calibration.compose.ya
 | 停止 | `sudo docker compose -p mailbox-monitor stop` |
 | 再開（停止済みコンテナ） | `sudo docker compose -p mailbox-monitor start` |
 
-更新前にバックアップし、使用するコミットとCI結果を確認する。未校正の更新はベースCompose、校正済みの更新は上記2ファイル指定を使用する。
+更新前にバックアップし、使用するコミットとCI結果を確認する。通信途絶の取消状態を保持するDBスキーマv2への更新後は、v1のアプリにそのDBを接続できない。旧版へのロールバックには互換性のある更新前バックアップが必要。未校正の更新はベースCompose、校正済みの更新は上記2ファイル指定を使用する。
 
 <details>
 <summary>運用者向け：安全性・バックアップ・ロールバック</summary>
