@@ -54,7 +54,7 @@ ntfyアプリの購読画面でカスタムサーバーURLを指定し、mailbox
 curl -u mailbox-publisher -d 'Mailbox 通知テスト' https://ntfy.example.invalid/mailbox-events
 ```
 
-**成功条件：** スマホに試験通知が届く。匿名の送信・購読、購読者の送信、送信者の購読は拒否されることを確認。確認後、[Mailbox側の設定](../README.md#1-2-通知も使う場合任意)へ進む。
+**成功条件：** スマホに試験通知が届く。Mailbox起動・設定反映後は、さらに[実際のMailboxコンテナからの試験通知](../README.md#試験通知をスマホで確認する)を実行し、受信を確認する。匿名の送信・購読、購読者の送信、送信者の購読は拒否されることを確認。確認後、[Mailbox側の設定](../README.md#1-2-通知も使う場合任意)へ進む。
 
 <details>
 <summary>詳細：公開前確認、権限、バックアップ</summary>
