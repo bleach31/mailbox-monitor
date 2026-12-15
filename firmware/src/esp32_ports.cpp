@@ -23,7 +23,7 @@
 #endif
 
 namespace {
-constexpr int HOLD=33, RTC=0x51, BAT=38, LED=2;
+constexpr int HOLD=33, RTC=0x51, BAT=38, GROVE_LED=13;
 constexpr int JST_SECONDS=9*3600;
 constexpr uint32_t BUDGET_MS=mailbox::active_budget_ms;
 constexpr int MAX_JPEG=512*1024;
@@ -109,7 +109,7 @@ bool arm_next(time_t now){
 }
 void enter_sleep(uint64_t delay_us,bool release){
   // Also extinguish the lamp if the asynchronous deadline interrupts capture.
-  digitalWrite(LED,LOW);
+  digitalWrite(GROVE_LED,LOW);
   // Only the winning path may change the latch or sleep configuration.
   esp_sleep_enable_timer_wakeup(delay_us);
   if(release){
@@ -161,7 +161,7 @@ int battery_mv(){
 void low_battery_shutdown_now(){
   if(sleep_claimed.exchange(true)){for(;;) delay(10);}
   stop_deadline();
-  digitalWrite(LED,LOW);
+  digitalWrite(GROVE_LED,LOW);
   // Independent attempts: stop countdown and clear interrupt enables/flags.
   const bool timer_ok=reg(0x0e,0);
   const bool status_ok=reg(1,0);
@@ -262,7 +262,7 @@ namespace mailbox {
 void Esp32Ports::initialize(){
   pinMode(HOLD,OUTPUT);digitalWrite(HOLD,HIGH);
   gpio_hold_dis(GPIO_NUM_33);gpio_deep_sleep_hold_dis();
-  pinMode(LED,OUTPUT);digitalWrite(LED,LOW);
+  pinMode(GROVE_LED,OUTPUT);digitalWrite(GROVE_LED,LOW);
   Serial.begin(115200);
   setenv("TZ","UTC0",1);tzset();
   Wire.begin(12,14);Wire.setTimeOut(100);
@@ -322,10 +322,10 @@ bool Esp32Ports::write_clock(time_t now){return ::write_clock(now);}
 void Esp32Ports::capture_and_upload(time_t now,uint32_t start,bool manual){
   char slot[40];
   if((!manual && !valid_slot(now,slot,sizeof(slot)))||!remaining(start,1000)) return;
-  // On-board blue LED (active high), illuminate before sensor initialization
+  // External Grove LED (GPIO13, active high), illuminate before sensor initialization
   // so automatic exposure converges with the same light as the final frame.
-  digitalWrite(LED,HIGH);
-  if(!camera_start()) {digitalWrite(LED,LOW);return;}
+  digitalWrite(GROVE_LED,HIGH);
+  if(!camera_start()) {digitalWrite(GROVE_LED,LOW);return;}
   // Discard initial frames while AE/AGC converges, but preserve time for
   // TLS/upload. Use the last valid frame instead of taking an extra frame.
   const uint32_t settle_start=millis();
@@ -347,7 +347,7 @@ void Esp32Ports::capture_and_upload(time_t now,uint32_t start,bool manual){
     fb=esp_camera_fb_get();
   }
   // No light is needed while logging, uploading or retrying the JPEG.
-  digitalWrite(LED,LOW);
+  digitalWrite(GROVE_LED,LOW);
   if(!battery_safe_mv(battery_mv())){low_battery_shutdown_now();return;}
   if(fb){
     sensor_t* s=esp_camera_sensor_get();
