@@ -26,12 +26,19 @@ constexpr int HOLD=33, RTC=0x51, BAT=38;
 constexpr int JST_SECONDS=9*3600;
 constexpr uint32_t BUDGET_MS=mailbox::active_budget_ms;
 constexpr int MAX_JPEG=512*1024;
-uint64_t fallback_us=900ULL*1000000ULL;
+#if defined(MAILBOX_TEST_MODE) && MAILBOX_TEST_MODE
+constexpr bool test_mode=true;
+#else
+constexpr bool test_mode=false;
+#endif
+constexpr uint32_t recovery_minutes=test_mode ? 1 : 15;
+constexpr uint32_t recovery_seconds=recovery_minutes*60;
+uint64_t fallback_us=uint64_t(recovery_seconds)*1000000ULL;
 bool rtc_armed=false;
 time_t wake_at=0;
 esp_timer_handle_t deadline_timer=nullptr;
 std::atomic<bool> sleep_claimed{false};
-uint32_t forced_sleep_seconds=900;
+uint32_t forced_sleep_seconds=recovery_seconds;
 uint32_t deadline_started_ms=0;
 
 uint8_t bcd(int n){return mailbox::bcd_encode(n);}
@@ -75,13 +82,14 @@ bool write_clock(time_t now){
 }
 bool arm_relative(){
   // BM8563 1-minute countdown, used only for invalid RTC recovery.
-  rtc_armed=false;wake_at=0;fallback_us=900ULL*1000000ULL;
+  rtc_armed=false;wake_at=0;fallback_us=uint64_t(recovery_seconds)*1000000ULL;
   uint8_t verify=0;
-  rtc_armed=reg(1,0)&&reg(0x0e,0)&&reg(0x0f,15)&&reg(1,1)&&reg(0x0e,0x83)&&
+  rtc_armed=reg(1,0)&&reg(0x0e,0)&&reg(0x0f,uint8_t(recovery_minutes))&&reg(1,1)&&reg(0x0e,0x83)&&
             read_reg(0x0e,&verify,1)&&verify==0x83;
   return rtc_armed;
 }
 time_t next_capture(time_t now){
+  if(test_mode) return mailbox::next_test_capture(now);
   time_t local=now+JST_SECONDS;tm t{};gmtime_r(&local,&t);
   int minutes=t.tm_hour*60+t.tm_min;
   return now-t.tm_sec+60*mailbox::next_slot_minutes(minutes);
@@ -131,7 +139,7 @@ void deadline(void*){
 bool start_deadline(){
   // Capture a stable fallback before any concurrent deadline can fire.
   const time_t now=time(nullptr);
-  forced_sleep_seconds=(wake_at>now && now>0) ? uint32_t(wake_at-now) : 900;
+  forced_sleep_seconds=(wake_at>now && now>0) ? uint32_t(wake_at-now) : recovery_seconds;
   deadline_started_ms=millis();
   esp_timer_create_args_t args{};
   args.callback=deadline;args.name="capture_budget";
@@ -230,6 +238,7 @@ void Esp32Ports::initialize(){
   analogSetPinAttenuation(BAT,ADC_11db);
 }
 bool Esp32Ports::manual_wake(){
+  if(test_mode){Serial.println("TEST MODE: one-minute manual capture");return true;}
   // BM8563 AF/TF are latched until cleared by arm_next/arm_recovery.
   // GPIO37 has no reliable pull-up on this board; do not infer button state
   // from a floating pin or enable a level-triggered deep-sleep wake on it.

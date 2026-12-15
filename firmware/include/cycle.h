@@ -7,6 +7,9 @@ constexpr uint32_t active_budget_ms=30000;
 constexpr int max_attempts=3;
 constexpr time_t earliest_valid_epoch=1704067200;
 
+// Test cadence is aligned to wall-clock minutes, not one minute after upload.
+constexpr time_t next_test_capture(time_t now){return now-now%60+60;}
+
 // Ports contract: power/sleep methods do not return on hardware. The policy
 // explicitly returns after each sleep request so host fakes can safely return.
 // An absolute wake must be armed before any blocking capture/network work.

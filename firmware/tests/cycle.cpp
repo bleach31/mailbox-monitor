@@ -47,6 +47,9 @@ int main(){
   Fake m;m.manual=true;m.slot=false;run_cycle(m);assert(m.has("manual")&&!m.has("capture")&&m.has("arm")&&m.calls.back()=="sleep");
   Fake n;n.manual=true;n.rtc=false;n.sync=false;run_cycle(n);assert(!n.has("manual")&&n.has("recover"));
   Fake o;o.manual=true;o.slot=true;run_cycle(o);assert(o.has("manual")&&!o.has("capture"));
+  static_assert(next_test_capture(1800000000)==1800000060);
+  static_assert(next_test_capture(1800000059)==1800000060);
+  static_assert(next_test_capture(1800000060)==1800000120);
   assert(retryable_http(-1)&&retryable_http(408)&&retryable_http(429)&&retryable_http(503));
   assert(!retryable_http(200)&&!retryable_http(301)&&!retryable_http(401)&&!retryable_http(409));
   assert(within_budget(28999,1000)&&!within_budget(29000,1000)&&!within_budget(0,30000));
