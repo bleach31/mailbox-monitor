@@ -120,7 +120,9 @@ def test_sessions_csrf_expiry_revocation(tmp_path):
                         base_url="https://testserver", follow_redirects=False)
     data = {"user":"viewer","password":"v"*32}
     origin = {"Origin":"https://testserver"}
+    assert client.get("/mailbox/login").headers["Referrer-Policy"] == "same-origin"
     assert client.post("/mailbox/login",data=data).status_code == 403
+    assert client.post("/mailbox/login",data=data,headers={"Origin":"null"}).status_code == 403
     assert client.post("/mailbox/login",data=data,headers={"Origin":"https://evil.invalid"}).status_code == 403
     assert client.post("/mailbox/login",data={**data,"password":"wrong"},headers=origin).status_code == 401
     response = client.post("/mailbox/login",data=data,headers=origin)
@@ -129,7 +131,10 @@ def test_sessions_csrf_expiry_revocation(tmp_path):
     assert all(x in cookie for x in ("secure","httponly","samesite=strict","path=/mailbox/"))
     old = client.cookies[COOKIE]
     assert client.get("/mailbox/").status_code == 200
+    assert client.get("/mailbox/").headers["Referrer-Policy"] == "same-origin"
     assert client.post("/mailbox/logout").status_code == 403
+    assert client.post("/mailbox/logout",headers={"Origin":"null"}).status_code == 403
+    assert client.post("/mailbox/logout",headers={"Origin":"https://evil.invalid"}).status_code == 403
     assert client.get("/mailbox/").status_code == 200
     assert client.post("/mailbox/logout",headers=origin).status_code == 303
     client.cookies.set(COOKIE,old,path="/mailbox/",domain="testserver.local")
