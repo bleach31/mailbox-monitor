@@ -6,35 +6,26 @@
 
 > 現在は試作段階。カメラ書き込みは最新CIのファームウェアビルドが合格したコミットで実施する。実機・公開環境の受入確認は利用者の環境で行う。
 
-## 準備するもの
-
-| 用意するもの | 用途 |
-|---|---|
-| Linuxサーバー、SSH接続、Docker Compose v2 | サーバー |
-| 既存リバースプロキシ・HTTPS証明書 | 安全な外部接続 |
-| Windows PC、Git、Python、USBデータケーブル | カメラ設定 |
-| Timer Camera F、2.4GHz Wi-Fi | 撮影 |
-| スマホ・ntfyアプリ | 確認・通知 |
-| 3Dプリンター・PETG・両面テープ | 固定（後からでも可） |
-
-### 設定値の対応表
-
-以下のドメインは説明用。実際の値に置換する。既存サービスの実ホスト名や秘密情報をGitに書かない。
-
-| 項目 | 設定先 | 例・内容 |
-|---|---|---|
-| Web UIのオリジン | deploy/.env の PUBLIC_ORIGIN | https://mailbox.example.invalid |
-| Web UIのURL | スマホのブックマーク | https://mailbox.example.invalid/mailbox/ |
-| 撮影API | カメラの CAPTURE_URL | 同じオリジン + /mailbox/api/v1/captures |
-| デバイス認証 | DEVICE_TOKEN（サーバーとカメラ） | 同一のランダム文字列 |
-| 閲覧認証 | VIEWER_USER / VIEWER_PASSWORD | デバイストークンと別 |
-| ntfy | NTFY_URL / NTFY_TOKEN | 非公開トピックと送信用トークン |
-
 ## 1. Linuxサーバーで起動する
 
-SSHでサーバーへ接続し、[対話式セットアップ](../deploy/README.md#推奨対話式セットアップ)を実行する。通知を使う場合はこの段階でntfyも準備する。監視開始と校正は後で行う。
+**すでに稼働中なら [更新前のバックアップ](../deploy/README.md#更新前のバックアップ) へ。** 初回は写真だけで構わない。ntfyアプリ・自動判定・ホルダーは後から用意できる。
 
-- [ ] Dockerコンテナが起動し、ループバックの /mailbox/login がHTTP 200を返す。
+| 場所 | 最初に必要なもの |
+|---|---|
+| Linuxサーバー | SSH・sudo、Git、Python 3.9以上、Docker Compose v2、Nginx、有効なHTTPSホスト名と証明書（[必要なコマンド](../deploy/README.md#推奨対話式セットアップ)） |
+| Windows PC | Git、Python 3、USBデータケーブル、Timer Camera F、2.4GHz Wi-Fiの接続情報 |
+| スマホ | ブラウザー。通知も使う場合だけntfyアプリ |
+
+SSH接続後、[対話式セットアップ](../deploy/README.md#推奨対話式セットアップ) を実行。初回は **公開ホスト名・閲覧ユーザー名・閲覧パスワード** を決める。**写真だけなら**、この段階では購読用アカウントもトークンの手入力も不要。
+
+| どこで使う？ | 何を使う？（例は架空のホスト名） |
+|---|---|
+| セットアップの「公開ホスト名」 | 候補から `mailbox.example.invalid`。`https://` やパスは付けない |
+| スマホのブラウザー | 最後に表示される `https://mailbox.example.invalid/mailbox/` と閲覧用の認証情報 |
+| カメラ（手順3） | 表示されたカメラ送信先と、サーバーが生成した `deploy/.env` の `DEVICE_TOKEN` の値だけを転記。引用符は含めない |
+| ntfyアプリ（同じホストに新設した場合のみ） | `https://mailbox.example.invalid`、トピック `mailbox-events` と購読用の認証情報。送信用トークンは使わない |
+
+- [ ] 最後に「WebUI」と「カメラ送信先」が表示される。**ここで手動設定へは進まず、次のログイン確認へ。**
 
 ## 2. HTTPS経由でログインする
 
@@ -89,17 +80,8 @@ sequenceDiagram
 
 ## 6. 運用監視を始める
 
-ステップ1で通知を設定済みなら再入力は不要。[監視開始手順](../deploy/README.md#3-カメラ準備後に監視を有効にする)に従い、MONITOR_START_SLOTだけを設定する。一度登録された開始時刻はDBに保持される。
+[監視開始手順](../deploy/README.md#3-カメラ準備後に監視を有効にする) で、次に撮影する予定枠を `MONITOR_START_SLOT` に一度だけ設定し、コンテナを再作成する。通知を設定済みなら再入力しない。通知を使わなくても、監視を開始すれば画面で未着を確認できる。
 
-```bash
-# A1: deploy/ で実行（未校正の場合）。環境変数の変更には再作成が必要。
-sudo docker compose -p mailbox-monitor up -d
-sudo docker compose -p mailbox-monitor ps
-```
-
-校正済みの場合は[2ファイル指定の再作成手順](../deploy/README.md#校正済み環境の更新再作成)を使用する。
-
-- [ ] 通知を有効にした場合は、試験通知がスマホに届く。
 - [ ] Web UIの監視が開始時刻以降に「有効」になる。
 - [ ] 通知を有効にした場合は、2枠連続未着で異常通知、次の受信で復帰通知が出る（試験時のみ意図的に電源断し確認）。
 
@@ -108,6 +90,6 @@ sudo docker compose -p mailbox-monitor ps
 写真だけの見守りで運用を始めてもよい。[認識校正](calibration.md)で空の画像とラベル付き画像を収集し、閾値を実画像で検証してから有効にする。電池残量%も実測カーブ取得後に設定する。
 
 - [ ] 空・はがき・追加投函・回収・暗所の判定を確認した。
-- [ ] 新しい投函の通知が届き、同じ状態では通知が連発しない。
+- [ ] 通知ありの場合、新しい投函の通知が届き、同じ状態では通知が連発しない。
 
 日常の操作は[使い方](user-guide.md)、詳細検証は[実機検証チェック表](hardware-verification.md)へ。

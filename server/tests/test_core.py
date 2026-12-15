@@ -54,7 +54,11 @@ def test_authenticated_ingestion(tmp_path):
     assert client.get(path).status_code == 401
     login = client.post("/mailbox/login", data={"user":"viewer","password":"v"*32},headers={"Origin":"https://testserver"})
     assert login.status_code == 303
-    assert client.get("/mailbox/").status_code == 200
+    dashboard = client.get("/mailbox/")
+    assert dashboard.status_code == 200
+    assert "自動判定は未校正" in dashboard.text and "判定不能" in dashboard.text
+    assert "detector_not_calibrated" not in dashboard.text
+    assert "2026/12/15 08:00" in dashboard.text and "2026/12/15 10:00" in dashboard.text
     assert client.get(path).headers["content-type"] == "image/jpeg"
     assert s.snapshot()[0]["occupancy"] == "UNKNOWN"
 
@@ -160,8 +164,25 @@ def test_credential_rotation_and_dashboard(tmp_path):
     response = client.get("/mailbox/")
     assert response.status_code == 200
     assert "08:00" in response.text and "21:00" in response.text and "未着" in response.text
+    assert "まだ写真が届いていません" in response.text
     assert client.get("/mailbox/?page=0").status_code == 400
     assert client.get("/mailbox/?page=2").status_code == 200
+
+
+def test_dashboard_reasons_and_overnight_time(tmp_path):
+    from mailbox_monitor.dashboard import render_dashboard
+
+    store = Store(tmp_path / "db", dt(8))
+    def render(now):
+        return render_dashboard(*store.dashboard(now, 1), now, 1)
+
+    store.ingest(dt(20), dt(20), "a", b"x", None, None, "UNKNOWN", "too_dark")
+    assert "暗すぎる" in render(dt(20))
+    store.ingest(dt(21), dt(21), "b", b"y", None, None, "UNKNOWN", "<legacy>")
+    night = render(dt(21))
+    assert "2026/12/16 08:00" in night
+    assert "&lt;legacy&gt;" in night and "<legacy>" not in night
+    assert "保存期間は30日" in render(dt(21) + timedelta(days=31))
 
 
 def test_outbox_backoff_and_restart(tmp_path):
