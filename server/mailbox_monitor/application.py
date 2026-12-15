@@ -11,5 +11,5 @@ class CaptureService:
         if not accepts(slot, now):
             raise ValueError("slot outside acceptance window")
         jpeg = self.validator(data)
-        state, reason = self.detector(jpeg)
-        return self.store.ingest(slot, now, hashlib.sha256(data).hexdigest(), jpeg, battery, rssi, state, reason)
+        digest = hashlib.sha256(data).hexdigest()
+        return self.store.classify_and_ingest(slot, now, digest, jpeg, battery, rssi, self.detector)

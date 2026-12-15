@@ -25,3 +25,6 @@
 - Python dependency vulnerability audit added to CI; ESP32 dependency review remains open.
 
 - First strict pip-audit failed on Pillow 11.3.0 and Starlette 0.46.2. Update Pillow to 13.0.0 and FastAPI to 0.166.0 with explicit Starlette >=1.3.1,<2. Re-run the audit and all compatibility tests; no advisory suppressions. Dependency resolution/lockfile remains a follow-up.
+
+## Round 4
+- Added an opt-in reference detector, explicit calibration data and synthetic sequence tests. Default remains UNKNOWN. Actual accuracy and threshold approval are deferred until real images. Prior known frame and notification transition are evaluated in the same transaction; duplicate uploads do not invoke detection.

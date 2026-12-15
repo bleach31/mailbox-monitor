@@ -14,7 +14,8 @@ from .application import CaptureService
 from .delivery import deliver_one
 from .auth import COOKIE, SESSION_TTL, ViewerSessions, same, validate_origin
 from .domain import parse_slot
-from .imaging import MAX_BYTES, detect, validate_jpeg
+from .imaging import MAX_BYTES, validate_jpeg
+from .detector import UncalibratedDetector, load_detector
 from .storage import Store
 from .ntfy import notifier
 from .dashboard import render_dashboard, render_login
@@ -22,12 +23,12 @@ from .dashboard import render_dashboard, render_login
 log = logging.getLogger(__name__)
 PREFIX = "/mailbox"
 
-def create_app(store, device_token, viewer_password, viewer_user="viewer", clock=lambda: datetime.now(timezone.utc), notify=None, public_origin="https://testserver"):
+def create_app(store, device_token, viewer_password, viewer_user="viewer", clock=lambda: datetime.now(timezone.utc), notify=None, public_origin="https://testserver", detector=None):
     if min(len(device_token), len(viewer_password)) < 24 or same(device_token, viewer_password):
         raise ValueError("distinct credentials of at least 24 characters required")
     public_origin = validate_origin(public_origin)
     sessions = ViewerSessions(store, viewer_user, viewer_password, clock)
-    service = CaptureService(store, validate_jpeg, detect, clock)
+    service = CaptureService(store, validate_jpeg, detector or UncalibratedDetector(), clock)
 
     async def worker():
         while True:
@@ -179,4 +180,4 @@ def from_env():
     activation = os.environ.get("MONITOR_START_SLOT")
     start = parse_slot(activation) if activation else None
     return create_app(Store(path, start), token, password, os.environ.get("VIEWER_USER", "viewer"), clock, send,
-                      public_origin=os.environ["PUBLIC_ORIGIN"])
+                      public_origin=os.environ["PUBLIC_ORIGIN"], detector=load_detector(os.environ.get("CALIBRATION_DIR")))

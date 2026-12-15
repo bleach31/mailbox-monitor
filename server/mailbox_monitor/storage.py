@@ -49,27 +49,45 @@ class Store:
         finally:
             db.close()
 
-    def ingest(self, slot, now, digest, jpeg, battery, rssi, occupancy, reason):
-        key = slot_key(slot)
+    def classify_and_ingest(self, slot, now, digest, jpeg, battery, rssi, detector):
+        # Serialize detection and update so prior known image is consistent.
         with self.tx() as db:
-            row = db.execute("SELECT digest FROM capture WHERE slot=?", (key,)).fetchone()
-            if row:
-                return "duplicate" if row["digest"] == digest else "conflict"
-            state = db.execute("SELECT * FROM state WHERE id=1").fetchone()
+            key = slot_key(slot)
+            existing = db.execute("SELECT digest FROM capture WHERE slot=?", (key,)).fetchone()
+            if existing:
+                return "duplicate" if existing["digest"] == digest else "conflict"
             latest = db.execute("SELECT max(slot) FROM capture").fetchone()[0]
             if latest is not None and latest > key:
                 return "stale"
-            known, event = transition(state["occupancy"], state["last_known"], occupancy)
-            db.execute("INSERT INTO capture VALUES(?,?,?,?,?,?,?,?)",
-                       (key, slot_key(now), digest, jpeg, battery, rssi, occupancy, reason))
-            db.execute("UPDATE state SET occupancy=?,last_known=? WHERE id=1", (occupancy, known))
-            if event:
-                self.enqueue(db, event, key)
-            if state["activated"] and key >= state["activated"]:
-                if state["health"] == "OFFLINE":
-                    self.enqueue(db, "recovered", key)
-                db.execute("UPDATE state SET health='NORMAL' WHERE id=1")
-            return "accepted"
+            prior = db.execute("SELECT occupancy,jpeg FROM capture WHERE occupancy!='UNKNOWN' ORDER BY slot DESC LIMIT 1").fetchone()
+            previous = prior["jpeg"] if prior and prior["occupancy"]=="OCCUPIED" else None
+            result = detector(jpeg, previous)
+            return self._ingest(db,slot,now,digest,jpeg,battery,rssi,result.occupancy,result.reason,result.added)
+
+    def ingest(self, slot, now, digest, jpeg, battery, rssi, occupancy, reason, added=False):
+        with self.tx() as db:
+            return self._ingest(db,slot,now,digest,jpeg,battery,rssi,occupancy,reason,added)
+
+    def _ingest(self, db, slot, now, digest, jpeg, battery, rssi, occupancy, reason, added):
+        key = slot_key(slot)
+        row = db.execute("SELECT digest FROM capture WHERE slot=?", (key,)).fetchone()
+        if row:
+            return "duplicate" if row["digest"] == digest else "conflict"
+        state = db.execute("SELECT * FROM state WHERE id=1").fetchone()
+        latest = db.execute("SELECT max(slot) FROM capture").fetchone()[0]
+        if latest is not None and latest > key:
+            return "stale"
+        known, event = transition(state["occupancy"], state["last_known"], occupancy, added)
+        db.execute("INSERT INTO capture VALUES(?,?,?,?,?,?,?,?)",
+                   (key, slot_key(now), digest, jpeg, battery, rssi, occupancy, reason))
+        db.execute("UPDATE state SET occupancy=?,last_known=? WHERE id=1", (occupancy, known))
+        if event:
+            self.enqueue(db, event, key)
+        if state["activated"] and key >= state["activated"]:
+            if state["health"] == "OFFLINE":
+                self.enqueue(db, "recovered", key)
+            db.execute("UPDATE state SET health='NORMAL' WHERE id=1")
+        return "accepted"
 
     @staticmethod
     def enqueue(db, event, key):
