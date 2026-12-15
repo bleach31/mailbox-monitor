@@ -49,7 +49,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -f deploy/Dockerfile -t mailbox-monitor:ci .
+      - run: bash deploy/ci-runtime-test.sh
       - run: docker compose --env-file deploy/ntfy/.env.example -f deploy/ntfy/compose.yaml config -q
       - run: docker pull binwiederhier/ntfy:v2.38.4
       - run: docker run --rm binwiederhier/ntfy:v2.38.4 --version
       - run: bash deploy/ntfy/ci-acl-test.sh
+  hardware-cad:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y openscad
+      - run: openscad -o /tmp/timercam_f_wall_holder.stl hardware/timercam_f_wall_holder.scad
+      - uses: actions/upload-artifact@v4
+        with:
+          name: timercam-f-wall-holder-rev-a
+          path: /tmp/timercam_f_wall_holder.stl
