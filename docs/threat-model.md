@@ -1,14 +1,18 @@
-# Threat model / deployment gate
+# 脅威モデル・公開前の確認事項
 
-Assets: private mailbox images, credentials, household patterns and existing server. Untrusted: Internet clients, JPEG content, device clock, notification service, proxy headers.
-- Fail closed on missing/weak credentials, separate device, viewer and ntfy roles. TLS verification on device; no insecure fallback.
-- No real endpoint, Wi-Fi SSID/password, tokens or image samples in public source or logs. Provision via local ignored config and runtime secrets. Rotate/revoke by replacing token and restarting initially.
-- Authenticate before ingest, cap bytes and pixels, verify and fully decode JPEG, re-encode to remove metadata. Do not expose filenames or upload paths. Rate limiting at proxy required.
-- UI: HTTPS viewer sessions, server-side hashed opaque token, absolute expiry, logout, strict Origin for login/logout, no CORS, no third-party scripts, no-cache and CSP. Proxy login throttling mandatory; settings writes need independent review.
-- ntfy: private authenticated topic, default deny; no image attachments or secrets in URLs. Outbox is at-least-once, duplicate delivery possible on crash.
-- Bind backend loopback; non-root container, persistent volume; proxy only /mailbox/, do not alter existing services automatically.
-- Physical device theft exposes provisioned secrets unless flash encryption/secure boot configured; not production-ready. No OTA initially.
-- Gate: verify TLS chain, proxy route/limits, auth bypass, actual dark scene, RTC power cycling, consumption, backup/restore, retention and ntfy ACL before deployment.
+保護対象：郵便受けの私的な画像、認証情報、生活パターン、既存サーバー。信頼しない入力：インターネット上のクライアント、JPEG、デバイス時計、通知サービス、プロキシヘッダー。
 
-- Same-origin sibling service risk: JavaScript served from /minecraft/ can read /mailbox/ with the viewer's browser credentials; path-based routing is not an origin boundary. For independent security isolation, use a dedicated hostname (preferred), or explicitly audit and trust all content on the shared origin. Never claim cookie Path or CSP alone isolates siblings. Production deployment remains blocked until this is resolved.
-- SQLite secure_delete and logical retention are best effort, not forensic erasure (backups, filesystem and disk snapshots need independent retention).
+- 認証情報が欠落・脆弱な場合は起動を拒否する。デバイス・閲覧者・ntfyの権限を分ける。TLS証明書を検証し、検証なしの通信へ切り替えない。
+- 実際の接続先、Wi-Fi SSID・パスワード、トークン、画像を公開ソースやログに含めない。Git管理外のローカル設定と実行時秘密情報を使用する。デバイストークンの更新・失効は設定変更と再起動で行う。
+- 画像受信前に認証し、バイト数・画素数を制限、JPEGを完全にデコードして検証し、再エンコードでメタデータを除去する。ファイル名や保存パスを公開しない。プロキシでレート制限する。
+- UIはHTTPSセッション、不透明なトークンのサーバー側ハッシュ管理、絶対有効期限、ログアウト、ログイン・ログアウトの厳格なOrigin検証を採用する。CORS・外部スクリプトなし、キャッシュ禁止、CSPを設定する。ログインのレート制限は必須。設定変更機能は別途レビューする。
+- ntfyは認証付き非公開トピック、デフォルト拒否。画像添付やURL内の秘密情報は禁止。Outboxは少なくとも1回の送信を目指し、クラッシュ時に重複する可能性がある。
+- バックエンドはループバックに限定し、非rootコンテナ・永続ボリュームを使用する。プロキシは /mailbox/ のみを接続し、既存サービスを自動変更しない。
+- Flash暗号化・Secure Bootがなければ物理的なデバイス盗難で秘密情報が漏れる可能性がある。初期段階ではOTAなし。本番運用の安全性は未確認。
+- 公開前にTLSチェーン、プロキシ経路・制限、認証回避、暗所、RTC電源復帰、消費電力、バックアップ・復元、保持期限、ntfy ACLを確認する。
+
+## 同一オリジンのリスク
+
+/minecraft/ のJavaScriptは同一オリジン上の /mailbox/ に閲覧者のブラウザー認証情報を使ってアクセスできる。パス分離はオリジン分離ではない。独立した安全性を確保するには専用ホスト名を推奨し、共用時はすべての兄弟サービスを監査・信頼する。CookieのPathやCSPだけで隔離できるとはみなさない。解決まで本番公開はHOLD。
+
+SQLiteのsecure_deleteと論理的な保持期限はベストエフォートであり、フォレンジックな完全消去ではない。バックアップ、ファイルシステム、ディスクスナップショットにも別途保持期限が必要。

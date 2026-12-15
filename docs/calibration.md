@@ -1,13 +1,19 @@
-# Offline reference calibration (experimental)
+# 基準画像によるオフライン校正（実験段階）
 
-Default is disabled and every frame is UNKNOWN. No automatic learning from an unverified image.
+デフォルトでは認識無効で、全画像をUNKNOWNとする。未確認画像による自動学習は行わない。
 
-After the camera is mounted, export an authenticated, verified EMPTY frame into a private local directory as empty.jpg. Set calibration.json explicitly with empty_max, occupied_min, addition_min, min_luminance, min_contrast, pixel_delta. The synthetic test values (.015,.04,.03,15,15,45) are **not recommended real-world thresholds**. Label empty, postcard, overlapping mail, additional mail, removed mail, lighting changes, camera shift and darkness images; measure false negatives/positives and tune on a training subset, then verify on a separate labelled set. Do not enable in production until that evidence is accepted. Set CALIBRATION_DIR to a read-only mounted private directory, restart. Invalid configuration fails startup. Remove CALIBRATION_DIR to return to UNKNOWN. Never commit reference or real mail images.
+カメラ固定後、認証付きUIから空であることを確認した画像を取得し、非公開ローカルディレクトリに empty.jpg として保存する。calibration.json に empty_max、occupied_min、addition_min、min_luminance、min_contrast、pixel_delta を設定する。合成テストの値（.015、.04、.03、15、15、45）は**実環境向けの推奨閾値ではない**。
 
-The initial algorithm compares normalized grayscale frames with the empty reference and uses a dead band, minimum brightness/contrast and exact geometry checks. New changed area with minimal removal is a **possible** addition, not proven identity. Shadows, repositioning, overlap, camera motion and exposure changes can invalidate results. No OCR, count or semantic classification claimed. Detector and state transaction are serialized, retries do not invoke detector again. Existing capture history is not reclassified on configuration change; recalibrate with a fresh staging database if the camera moves.
+空、はがき、重なった郵便物、追加投函、回収、照明変化、カメラ位置変化、暗闇をラベル付けする。学習用データで誤検知・見逃しを測定して調整し、別のラベル付きデータで検証する。根拠を確認するまで本番認識を有効にしない。CALIBRATION_DIRに読み取り専用でマウントした非公開ディレクトリを指定して再起動する。不正な設定は起動エラーとなる。設定を外せばUNKNOWNに戻る。基準画像・実画像をGitにコミットしない。
 
-## Offline acceptance report
+初期アルゴリズムは正規化したグレースケール画像と空の基準画像を比較し、判定保留帯、最低輝度・コントラスト、画像寸法の一致を使用する。消失領域が小さく、新たな変化領域が増えた場合は**追加投函の可能性**と判定するが、郵便物の同一性は保証しない。影、位置ずれ、重なり、カメラ移動、露光変化による誤判定があり得る。OCR・個数・内容分類は未対応。認識と状態更新は直列化し、再送時は再認識しない。設定変更による履歴の再分類は行わない。カメラを移動した場合は別のステージングDBで再校正する。
 
-From server/, run `python -m mailbox_monitor.evaluate /private/calibration /private/dataset /private/labels.csv`. CSV header is sequence,image,occupancy,addition. Use chronological rows grouped by sequence, paths relative to dataset, occupancy EMPTY/OCCUPIED/UNKNOWN, addition 0/1. A new sequence resets previous known image. The report contains aggregate confusion counts and addition predictions, not image names. Evaluate a held-out dataset after tuning; report OCCUPIED->EMPTY as false negatives and UNKNOWN separately. No automatic production enablement or automatic threshold tuning.
+## オフライン評価
 
-Each capture records the detector revision (algorithm version plus SHA-256 of canonical calibration parameters and normalized reference). Changing the revision starts a new baseline, including changing back to a previously used calibration. A first occupied frame in a new baseline may send a new arrival notification; an unusable first calibrated frame sends UNKNOWN once. No prior image is compared across calibration revisions. Existing historical records are not rewritten.
+server/ から次を実行する。
+
+`python -m mailbox_monitor.evaluate /private/calibration /private/dataset /private/labels.csv`
+
+CSVヘッダーは sequence,image,occupancy,addition。sequenceごとに時系列順に並べ、画像パスはデータセットからの相対パス、occupancyはEMPTY/OCCUPIED/UNKNOWN、additionは0/1とする。sequenceが切り替わると直前の正常画像をリセットする。結果は混同行列の集計と追加投函判定のみで、画像名は含まない。調整後の未使用データで評価し、OCCUPIED→EMPTYを見逃し、UNKNOWNを別集計とする。自動閾値調整・本番有効化は行わない。
+
+各撮影に認識リビジョン（アルゴリズム版、正規化した校正パラメーターと基準画像のSHA-256）を記録する。以前の設定へ戻した場合も含め、リビジョンが変われば比較基準を新しくする。新基準の最初のOCCUPIEDは投函通知を再度発生させる場合がある。最初の校正済み画像が判定不能ならUNKNOWN通知を1回送る。異なる校正リビジョンの画像は比較せず、既存履歴は書き換えない。

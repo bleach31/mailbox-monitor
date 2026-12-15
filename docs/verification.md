@@ -1,25 +1,28 @@
-# Verification status
+# 検証状況
 
-Initial branch: not yet hardware validated. CI checks server domain and API, portable C++ scheduling and ARM64 container build.
+実機未検証。CIではサーバーのドメイン・API、移植可能なC++スケジュール処理、ARM64コンテナビルドなどを検査する。
 
-Open gates:
-- R01/R03/R13: hardware, low light (no lighting), battery and RSSI calibration.
-- R02/R04/R05: real RTC alarm, power latch, TLS root, network deadlines and failure tests.
-- R06: monitoring across restart and night; additional edge case tests required.
-- R07/R08: real labelled captures, detector and battery alert; outbox crash/retry tests.
-- R09: read-only dashboard implemented; session auth/settings pending.
-- R10: confirm existing reverse proxy and staging isolation.
-- R11/R12: replay/auth/retention tests; backup/restore and log review pending.
-- ntfy ACL and device/reader permission isolation.
-No production deployment, no physical device flash.
+## 残る確認事項
 
-## Review round 1
-- Fixed server grace interval to [slot, slot+5min), explicit persisted monitoring enrollment, stale capture protection, upload body deadline, image read-time retention, independent exception handling for monitor/retention/outbox.
-- Added tests for night boundary, enrollment, retention, cross-role authentication and body limits.
-- RTC fail-safe keeps power latched on programming failure; absolute alarm readback and actual NTP sync wait added. Hardware verification still mandatory.
-- Security gate: same-origin sibling applications are not isolated; dedicated hostname preferred, otherwise audit every sibling. Basic auth remains a read-only staging choice.
+- R01/R03/R13：実機、照明なしの暗所、電池・RSSIの校正。
+- R02/R04/R05：RTCアラーム、電源ラッチ、TLSルート証明書、通信期限・失敗時の動作。
+- R06：再起動・夜間を含む監視、追加の境界条件試験。
+- R07/R08：ラベル付き実画像、認識・電池警告、Outboxの中断・再送試験。
+- R09：読み取り専用ダッシュボード。セッション認証は第2ラウンドで追加済み、設定変更は未実装。
+- R10：実際のリバースプロキシ・ステージング分離。
+- R11/R12：再送・認証・保持期限、バックアップ・復元、ログ確認。
+- ntfy ACLと送信・購読権限分離の実運用確認。
 
-## Review round 2
-- Viewer session implementation replaces Basic auth. Authenticated image access, credential-role separation, logout, expiry, CSRF Origin check and cookie flags covered by tests. Password rotation/session revocation and proxy throttling remain deployment gates.
+本番導入・実機への書き込みは未実施。最新の個別検証結果は[レビュー記録](review-log.md)と対象コミットのCIを参照。
 
-- Presentation and ntfy adapter separated from HTTP composition root; dashboard displays today's 8 slots, latest capture, reason, telemetry and paginated 30-day history. Credential rotation invalidates existing cookies.
+## レビュー第1ラウンド（当時の記録）
+
+- 受信猶予を半開区間（撮影枠から5分未満）とし、明示的な監視開始を永続化。古い画像の拒否、受信本文の時間制限、閲覧時の画像保持期限、監視・保持期限処理・Outboxの例外分離を実施。
+- 夜間境界、監視開始、保持期限、認証権限分離、本文サイズ制限のテストを追加。
+- RTC設定失敗時は電源ラッチを維持し、絶対時刻アラームの読み戻しとNTP同期待ちを追加。実機確認は必要。
+- 同一オリジンの兄弟サービスは分離されない。専用ホスト名を推奨し、共用時は全サービスを監査する。当時は暫定Basic認証を使用。
+
+## レビュー第2ラウンド
+
+- Basic認証を閲覧セッションに変更。画像アクセス、認証権限分離、ログアウト、有効期限、CSRFのOrigin確認、Cookie属性をテスト。認証情報更新・失効、プロキシ制限は公開前の確認事項。
+- HTML生成・ntfyアダプターをHTTP構成ルートから分離。8枠の撮影状況、最新画像、判定理由、テレメトリ、30日履歴のページ分割を表示。認証情報変更により既存Cookieを失効させる。

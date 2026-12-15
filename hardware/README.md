@@ -1,13 +1,28 @@
-# Timer Camera F wall holder — Rev A (unverified fit)
+# Timer Camera F 壁面固定ホルダー Rev.A（嵌合未確認）
 
-Source: official M5Stack U082-F dimensional drawing, https://docs.m5stack.com/ja/unit/TimerCamera-F (48 × 24 × 23.3 mm overall, 20 mm housing depth, 18.1 mm lens housing diameter). Not compatible by assumption with TimerCamera-X or old M5Camera-F.
+M5Stack U082-Fの[公式寸法図](https://docs.m5stack.com/ja/unit/TimerCamera-F)に基づく。外形48 × 24 × 23.3 mm、本体奥行20 mm、レンズ部直径18.1 mm。TimerCamera-Xや旧M5Camera-Fとの互換性は未確認。
 
-One-piece, rear adhesive plate, short slide rails below lens, bottom stops, integral in-plane flexible keeper. Release by pushing keeper outward, then sliding device approximately 24 mm toward its top edge and lifting away. Leave at least 30 mm free at withdrawal end and 6 mm beside keeper. Use only after fit and retention verification; do not mount above people, or on the ceiling, until adhesion and latch have been tested. Tape only the rectangular back plate, not the flex arm. No camera modification, screws or external illumination required. Lens, power button area and USB/Grove opening intentionally left accessible; actual connectors and wide-angle vignetting require check.
+一体形状で、背面テープ貼付面、レンズより下の短いスライドレール、底部ストッパー、面内方向にたわむ一体ラッチからなる。ラッチを外側に押し、本体上端方向に約24 mmスライドさせて取り外す。抜き取り側30 mm以上、ラッチ側6 mm以上の空間を確保する。
 
-Nominal holder envelope 32.3 × 53.9 × 26.05 mm, rectangular tape face 29.3 × 49.9 mm, device side clearance 0.45 mm each, front clearance 0.45 mm. Local OpenSCAD export: watertight, one connected component, volume 6667.3 mm³. This proves mesh validity, not mechanical strength or compatibility.
+嵌合と保持力を確認後に使用する。接着とラッチを確認するまで人の頭上や天井に取り付けない。テープは長方形の背板だけに貼り、弾性アームに貼らない。カメラ改造、ねじ、補助照明は不要。レンズ、電源ボタン周辺、USB/Grove端子の開口を確保しているが、実際のコネクターと広角レンズのケラレは確認が必要。
 
-Print on Bambu P1S: PETG suggested for flex keeper, flat tape face on bed, 0.2 mm layers, 4 walls, 20–30% infill, no supports intended (45 degree rail lips). Inspect overhangs in slicer. Use clean compatible double-sided mounting tape, approximately 20 × 40 mm, following tape instructions. Check temperature, humidity, adhesive strength and flap interference. Do not cover the cantilever with tape. If fit too tight, increase side_clearance/front_clearance in OpenSCAD and re-export; do not force the housing. Test repeated insertion/removal, latch wear, orientation, camera framing and Wi-Fi. Prefer vertical wall; if horizontal/overhead use is needed, verify positive retention separately.
+| 項目 | 寸法 |
+|---|---|
+| 外形 | 32.3 × 53.9 × 26.05 mm |
+| テープ貼付面 | 29.3 × 49.9 mm |
+| 側面クリアランス | 片側0.45 mm |
+| 前面クリアランス | 0.45 mm |
 
-Generate STL: `openscad -o timercam_f_wall_holder.stl hardware/timercam_f_wall_holder.scad`. No hardware measurement or print has been performed yet.
+OpenSCADのローカル出力は閉じた一体メッシュ、体積6667.3 mm³。メッシュの妥当性を示すが、強度・互換性は保証しない。
 
-Static review: moving the latch clear of the rail interior requires about 4.25 mm lateral tip travel. Free arm length is roughly 27 mm; a simple elastic cantilever estimate gives ~1.6% nominal surface strain, excluding stress concentrations, print anisotropy and creep. Do not treat this as a qualified load rating. Check manual latch release during insertion as well as removal; no automatic snap-in is claimed. If repeated flexing is too stiff, revise engagement/root geometry after test fitting. Do not force the case.
+## Bambu P1Sでの印刷
+
+弾性ラッチにはPETGを推奨。テープ面を下にして積層0.2 mm、壁4周、インフィル20〜30%。45度のレール爪でサポート不要を意図するが、スライサーでオーバーハングを確認する。
+
+適合する両面テープ（目安20 × 40 mm）を説明書に従い、清掃した面に貼る。温湿度、接着力、郵便受けフラップとの干渉を確認する。アームにテープを貼らない。きつい場合はOpenSCADの side_clearance/front_clearance を増やして再出力し、無理に挿入しない。繰り返し着脱、ラッチ摩耗、設置方向、画角、Wi-Fiを確認する。垂直壁面を推奨。水平・頭上設置では保持を別途確認する。
+
+STL生成：`openscad -o timercam_f_wall_holder.stl hardware/timercam_f_wall_holder.scad`。実測・印刷は未実施。
+
+## 静的レビュー
+
+レール内側からラッチを外すには約4.25 mmの横変位が必要。自由アーム長約27 mm、単純な弾性片持ち梁の推定表面ひずみ約1.6%。応力集中、積層異方性、クリープを含まず、強度保証値ではない。着脱両方で手動解除を確認する。自動スナップインは保証しない。硬すぎる場合は試作後に爪の掛かり・根元形状を見直す。無理に曲げない。

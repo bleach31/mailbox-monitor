@@ -1,20 +1,22 @@
-# Staging only
+# サーバー導入手順（ステージング用）
 
-Copy .env.example to .env, set independent random credentials (at least 24 characters; e.g. openssl rand -hex 32). Run docker compose up --build from deploy/. The app listens on host loopback 18080. Existing proxy must preserve /mailbox/ path, enforce HTTPS, body <=512 KiB, request timeouts and rate limits. Do not expose 18080 or modify existing routes. Verify authorization, path routing, non-root volume permissions, TLS, backup, and ARM64 build first. Configure private ntfy ACL and token separately; no images attached. This is not a production deployment recipe until verification is completed.
+.env.example を .env にコピーし、独立したランダムな認証情報（24文字以上、例：`openssl rand -hex 32`）を設定する。deploy/ から `docker compose up --build` を実行する。ホストのループバック18080で待ち受ける。
 
-For staging, leave MONITOR_START_SLOT unset. To enable monitoring, choose the first intended schedule slot in canonical JST format and restart. Activation is persisted; changing the environment alone does not change an existing activation. Shared-host sibling paths are not separate browser security origins; use a distinct hostname or explicitly audit all siblings before exposing private images. Backup retention must be configured separately.
+既存プロキシは /mailbox/ のパスを維持し、HTTPS、本文512 KiB以下、リクエスト時間制限・レート制限を適用する。18080を直接公開せず既存経路を変更しない。認証、経路、非rootボリューム権限、TLS、バックアップ、ARM64ビルドを確認する。ntfyのACL・トークンは別設定とし、画像添付は行わない。検証完了まで本番導入手順とはしない。
 
-Set PUBLIC_ORIGIN to the exact external HTTPS origin (without /mailbox/). UI uses opaque server-side sessions, 12h expiry, logout, Secure/HttpOnly/SameSite=Strict cookies and strict Origin checks. Proxy login rate limiting remains mandatory. To revoke every session after a suspected compromise, stop the app and delete rows in viewer_session before restarting with rotated credentials. Password or username changes invalidate existing session cookies; expired session rows are pruned automatically.
+ステージングでは MONITOR_START_SLOT を未設定にする。監視開始時は最初の予定枠を正規JST形式で指定し再起動する。開始時刻はDBに永続化され、環境変数だけを変更しても既存設定は変わらない。同じホストの兄弟パスは別オリジンではないため、専用ホスト名を使うか全サービスを監査してから私的画像を公開する。バックアップ保持期限は別設定とする。
 
-## Staged rollout and rollback
+PUBLIC_ORIGIN に外部HTTPSオリジンを指定する（/mailbox/ なし）。不透明なサーバー側セッション、12時間有効期限、ログアウト、Secure/HttpOnly/SameSite=Strict Cookie、厳格なOrigin検証を使用する。プロキシのログインレート制限は必須。侵害が疑われる場合はアプリを停止し、viewer_session の行を削除、認証情報を更新して再起動する。ユーザー名・パスワード変更で既存セッションCookieは無効になる。期限切れ行は自動削除される。
 
-1. Inspect the existing reverse proxy and available host ports. Choose separate project names and a dedicated origin where possible. Back up current configuration; do not replace it. Check free disk and ARM64 image availability.
-2. Start the mailbox with `docker compose -p mailbox-monitor up -d --build`. Verify loopback binding and authenticated UI before adding proxy routes. Example Nginx fragments are in reverse-proxy/; adapt only after inspecting actual proxy. Never expose private images until origin isolation/trust is resolved.
-3. Set up or reuse private ntfy; see ntfy/README.md. Test ACL and delivery with non-private synthetic text. Configure mailbox NTFY_URL/TOKEN and DASHBOARD_URL, restart mailbox only.
-4. Back up the SQLite database consistently with the Python backup API (see backup.py). Restrict access, encrypt off-host backups and enforce independent retention. Test restore on a separate staging volume. Back up before upgrading any schema.
-5. Enable monitoring with explicit MONITOR_START_SLOT only when the device is ready. Recognition stays UNKNOWN by default. To mount approved calibration data use `docker compose -p mailbox-monitor -f compose.yaml -f calibration.compose.yaml up -d`. Keep calibration/ private and read-only to the container.
-6. Rollback: stop mailbox only; restore previous reviewed image and its compatible database backup. Never run an older binary against an unverified newer schema. Restore prior dedicated proxy fragments, validate config and reload. Do not use compose down -v on a data-bearing instance. Existing Minecraft service must remain reachable before and after changes.
+## 段階導入とロールバック
 
-No server access or deployment has been performed by this repository. Exact hostnames, TLS certificates, proxy implementation, and secrets are operator configuration.
+1. 既存リバースプロキシ・空きポートを確認する。独立したComposeプロジェクト名と可能なら専用オリジンを選ぶ。既存設定をバックアップし、上書きしない。ディスク空き容量とARM64イメージを確認する。
+2. `docker compose -p mailbox-monitor up -d --build` で起動。プロキシ追加前にループバック待ち受け・認証付きUIを確認する。reverse-proxy/ のNginx例は現状確認後に適用する。オリジン分離・信頼条件が解決するまで私的画像を公開しない。
+3. [ntfy手順](ntfy/README.md)に従い新設または既存の非公開ntfyを利用する。合成テキストでACL・配送を試験する。NTFY_URL、NTFY_TOKEN、DASHBOARD_URLを設定し、Mailboxだけを再起動する。
+4. backup.py のPython SQLiteバックアップAPIで整合したバックアップを取得する。アクセスを制限し、外部保管時は暗号化・独立の保持期限を設定する。別のステージングボリュームで復元を確認し、スキーマ更新前にはバックアップする。
+5. デバイス準備後に MONITOR_START_SLOT を明示する。認識は初期状態UNKNOWN。承認済み校正データは `docker compose -p mailbox-monitor -f compose.yaml -f calibration.compose.yaml up -d` でマウントする。calibration/ は非公開、コンテナから読み取り専用。
+6. ロールバック時はMailboxだけを停止し、以前の確認済みイメージと互換DBバックアップを復元する。未確認の新スキーマに古い実行コードを接続しない。専用プロキシ設定を以前の内容に戻し、構文確認後に再読み込みする。データがある環境で `compose down -v` を使用しない。既存Minecraftサービスが変更前後に利用可能であることを確認する。
 
-Schema initialization is transactional; unsupported newer schema versions fail closed. The first upgrade to credential-generation tracking revokes prior sessions. Credential changes revoke sessions durably, even when returning to a previous password. After restoring a historical database, rotate viewer credentials to ensure backed-up sessions cannot be reused. Server concurrency is capped at 32; proxy request/rate/connection limits remain necessary.
+実際のサーバー接続・導入は未実施。ホスト名、TLS証明書、プロキシ実装、秘密情報は運用者が設定する。
+
+スキーマ初期化はトランザクション内で実行し、未対応の新しいスキーマは起動拒否する。認証情報世代管理への初回更新で旧セッションを失効させる。以前のパスワードに戻した場合も認証情報変更で永続的にセッションを失効する。古いDBを復元した場合は閲覧認証情報を変更し、バックアップ内のセッション再利用を防ぐ。サーバー同時処理上限は32。プロキシのリクエスト・レート・接続数制限は引き続き必要。

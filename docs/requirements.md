@@ -1,19 +1,19 @@
-# Requirements v0.1
+# 要求仕様 v0.1
 
-| ID | Requirement | Acceptance |
+| ID | 要求 | 受入条件 |
 |---|---|---|
-| R01 | Timer Camera F, battery, no supplementary illumination | Real hardware test |
-| R02 | 08,10,12,14,16,18,20,21 JST only | Schedule tests incl. overnight |
-| R03 | Prefer low-light exposure and gain; VGA JPEG initial | Dark-scene test; never infer empty from darkness |
-| R04 | HTTPS with certificate validation, independent device credential | Invalid credentials/cert rejected |
-| R05 | 30s total network budget, up to 2 retries, then next slot | Fault injection on firmware |
-| R06 | Server detects 2 consecutive missed slots; 5min grace | Tests incl. restart and night |
-| R07 | EMPTY/OCCUPIED/UNKNOWN; additions and recovery; preserve last known state | Real labelled images and state tests |
-| R08 | ntfy notification on arrivals/additions, unknown transition, offline, low battery; no collection notification | State and outbox tests |
-| R09 | Authenticated dashboard and history, sibling /mailbox/ route | Subpath and auth tests |
-| R10 | ARM64 Docker, isolated from existing services | Staging deployment test |
-| R11 | Idempotent ingest, bounded validated images, no secrets in git | Security and replay tests |
-| R12 | 30-day image retention, 1-year metadata target | Retention tests |
-| R13 | Battery voltage and RSSI; 30-day battery target | Real power measurement |
+| R01 | Timer Camera F、バッテリー駆動、補助照明なし | 実機試験 |
+| R02 | 撮影は日本時間8、10、12、14、16、18、20、21時のみ | 夜間を含むスケジュール試験 |
+| R03 | 暗所向け露光・ゲインを優先。初期解像度はVGA JPEG | 暗所試験。暗闇を空と誤判定しない |
+| R04 | 証明書検証付きHTTPS、独立したデバイス認証情報 | 不正な認証情報・証明書の拒否 |
+| R05 | 通信時間の上限30秒、最大2回再試行、失敗後は次の撮影枠へ | ファームウェアの異常注入試験 |
+| R06 | サーバーが2回連続未着を検知。受信猶予5分 | 再起動・夜間を含む試験 |
+| R07 | EMPTY/OCCUPIED/UNKNOWN、追加投函・回収、最後の正常判定を保持 | ラベル付き実画像と状態遷移試験 |
+| R08 | 投函・追加投函・判定不能への遷移・通信途絶・電池低下をntfy通知。回収は通知なし | 状態遷移・Outbox試験 |
+| R09 | 認証付きダッシュボードと履歴、既存サービスと並ぶ /mailbox/ 経路 | サブパス・認証試験 |
+| R10 | ARM64 Docker、既存サービスと分離 | ステージング導入試験 |
+| R11 | 冪等な受信、画像のサイズ制限・検証、Gitに秘密情報を含めない | セキュリティ・再送試験 |
+| R12 | 画像30日、メタデータ1年の保持を目標 | 保持期限試験 |
+| R13 | 電池電圧・RSSI、30日間の電池駆動を目標 | 実機消費電力測定 |
 
-First milestone: authenticated ingestion and read-only UI, scheduling and monitoring. Recognition must remain UNKNOWN until calibrated. No external image sharing. Notifications contain only a link, not an attachment until attachment ACLs are verified.
+最初のマイルストーンは認証付き画像受信、読み取り専用UI、スケジュールと監視。校正までは認識結果をUNKNOWNとする。画像を外部へ共有しない。添付画像のACLを検証するまでは通知に画像を添付せず、リンクのみとする。

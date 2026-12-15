@@ -1,15 +1,21 @@
-# Firmware (experimental)
+# ファームウェア（実験段階）
 
-PlatformIO target m5stack-timer-cam, Arduino ESP32 2.x, OV3660. Copy include/local_config.example.h to include/local_config.h and configure Wi-Fi, HTTPS endpoint, per-device token and the correct CA certificate locally. Do not commit credentials. Unconfigured build is safe to compile; does not send images.
+PlatformIOのボードは m5stack-timer-cam、センサーはOV3660。初期実装はArduino ESP32 2.xで、後述のとおり3.xへ移行した。include/local_config.example.h を include/local_config.h にコピーし、Wi-Fi、HTTPS接続先、デバイストークン、正しいCA証明書をローカルで設定する。認証情報をGitに含めない。未設定のビルドは画像を送信しない。
 
-UTC RTC, JST schedule. BM8563 absolute hour/minute alarm handles 21:00 to 08:00; relative countdown is only for invalid RTC recovery, not normal capture. ESP deep-sleep timer fallback is for USB testing. 30s capture/network watchdog; maximum 3 HTTP attempts including initial; no redirects, TLS verification required. Same buffer reused on retry. VGA, auto exposure/gain, AEC2 night mode, discard 3 warm-up frames. No lighting.
+RTCはUTC、撮影スケジュールはJST。BM8563の絶対時刻アラームで21時から翌8時まで休止する。相対カウントダウンはRTC無効時の復旧用。ESP深い休止タイマーはUSB試験や異常復旧に使用する。撮影・通信のウォッチドッグ30秒、HTTP試行は初回含め最大3回。リダイレクト禁止、TLS証明書検証必須、再送時は同じ画像バッファを使用する。VGA、自動露光・ゲイン、AEC2 Night Mode、ウォームアップ3フレーム破棄。照明なし。
 
-Reference: https://docs.m5stack.com/en/unit/TimerCamera-F and https://github.com/m5stack/TimerCam-arduino (pinout and RTC alarm behavior), https://github.com/espressif/esp32-camera (sensor control).
+参考：[Timer Camera F](https://docs.m5stack.com/en/unit/TimerCamera-F)、[TimerCam-arduino](https://github.com/m5stack/TimerCam-arduino)（ピン・RTC）、[esp32-camera](https://github.com/espressif/esp32-camera)（センサー）。
 
-Hardware gates: verify power latch/RTC interrupt, UTC write and readback, USB fallback and watchdog behavior, no boot-loop on brownout, NTP synchronization (valid RTC currently permits upload without waiting for NTP), actual low-light exposure stabilization, voltage calibration, TLS chain and HTTP fault injection. Do not deploy unattended before real-device tests.
+## 実機確認事項
 
-RTC fail-safe: verify alarm registers and interrupt enable, keep the power latch asserted through ESP deep sleep if external RTC programming fails. This fallback consumes more energy than normal power-off and must be physically verified; check GPIO hold behavior, I2C disconnect, USB sleep and alarm recovery. The code briefly waits for actual SNTP completion even when a valid RTC exists. RTC date validation rejects dates normalized by mktime.
+電源ラッチ・RTC割り込み、UTC書き込み・読み戻し、USB時の復旧、ウォッチドッグ、電圧低下時の起動ループ防止、NTP同期、有効RTCでのNTP未同期時の送信、暗所露光安定化、電圧校正、TLSチェーン、HTTP異常注入。実機試験前に無人運転しない。
 
-Toolchain migration: pinned official PlatformIO Espressif 32 platform 8.0.0, Arduino-ESP32 3.3.12 / ESP-IDF 5.5.5 (https://github.com/platformio/platform-espressif32/releases/tag/v8.0.0). Revalidate the ESP32 adapter build and hardware behavior, particularly RTC, camera and TLS. Do not flash unverified builds. CI prints resolved packages; the Python pip-audit gate does not cover native firmware dependencies.
+RTCアラームレジスターと割り込み許可を読み戻し検証する。外部RTC設定失敗時は電源ラッチを維持してESP深い休止へ移行する。通常の電源断より消費電力が増える可能性がある。GPIO保持、I2C切断、USB休止、アラーム復旧を実機で確認する。有効RTCでも短時間SNTP完了を待つ。mktimeによる不正日付の正規化は拒否する。
 
-Deadline arbitration: watchdog remains active through disconnect and RTC programming. A forced deadline never trusts mutable RTC registers; it keeps the latch asserted and sleeps using a monotonic fallback computed before blocking work. Normal and forced sleep have a single atomic owner. The forced path can use more standby current and can wake at a stale slot after NTP correction; next boot revalidates RTC/schedule. Invalid RTC must be repaired by successful SNTP before capture or clock write. Actual timing, latch behavior and SDK callback interaction remain physical acceptance items.
+## ツールチェーン
+
+公式PlatformIO Espressif 32 8.0.0、Arduino-ESP32 3.3.12 / ESP-IDF 5.5.5へ移行（[リリース](https://github.com/platformio/platform-espressif32/releases/tag/v8.0.0)）。RTC、カメラ、TLSを含むビルド・実機互換性を再検証する。未検証ビルドを書き込まない。CIは解決されたパッケージを表示する。Python pip-auditはネイティブファームウェア依存関係を対象としない。
+
+## ウォッチドッグ
+
+Wi-Fi切断・RTC設定まで有効とする。期限到達時は書き換え中のRTCに依存せず、ブロッキング処理前に確定した単調時間ベースの復旧計画を使用し、電源ラッチを保持する。通常・強制休止の実行権をアトミックに一元化する。強制休止は待機電流が増え、NTP補正後の古い枠で復帰する可能性がある。次回起動時にRTC・スケジュールを再検証する。無効RTCはSNTP成功後に撮影・書き込みを行う。実際のタイミング、ラッチ、SDKコールバックの相互作用は実機確認対象。

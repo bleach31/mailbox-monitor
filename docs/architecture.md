@@ -1,12 +1,27 @@
-# Architecture
+# アーキテクチャ
 
-Modular monolith on ARM64; edge is a bounded capture-and-send state machine.
-Domain owns schedule and state policy; application orchestrates use cases; SQLite, image decoding and ntfy are adapters; HTTP is presentation. Dependencies point inward. Use SQLite BLOBs for bounded JPEGs initially so image and metadata commit atomically, and use the same transaction for notification outbox. No public static image directory. The origin is the browser security boundary: sibling paths on a shared origin are not isolated from scripts on other sibling services. Treat all siblings as equally trusted or use a separate HTTPS hostname. One application process and one monitor/outbox loop initially; multi-worker deployments not supported yet. Future migration requires lease/claim protocol.
+ARM64サーバーはモジュラーモノリス、エッジは時間制限付きの撮影・送信状態機械とする。
 
-API v1: raw JPEG POST /mailbox/api/v1/captures, bearer token, X-Capture-Slot canonical JST ISO-8601 (+09:00), X-Battery-Mv and X-Rssi optional integers. Device ID is bound to the credential (initially a single device). Server accepts current slot only from its start until (but not including) five minutes later; identical replay during that window returns success, conflicting replay returns 409. No backfill in v1. Timestamp is checked against server clock. Authenticated UI reads only. Read-only UI uses independent credentials and server-side opaque sessions, 12h expiry, logout, strict Origin checks for mutations and Secure/HttpOnly/SameSite=Strict cookies. Settings writes remain deferred. Schedule is fixed and shared by contract; test parity with firmware. Server records activation on explicit operator enrollment via MONITOR_START_SLOT (canonical JST slot; absent leaves monitoring disabled for a new database), excludes prior slots, persists alert state. A missing image and a failed recognition are different states.
+ドメイン層はスケジュールと状態判定ポリシーを担当し、アプリケーション層がユースケースを制御する。SQLite、画像デコード、ntfyはアダプター、HTTPはプレゼンテーション層とする。依存方向は内側へ向ける。
 
-Initial detector is deliberately UNKNOWN; image samples are needed for calibrated classification. No claim of occupancy until detector validation. Battery voltage is reported raw; percent and 20% alert require calibration. Retention and backup procedures must pass verification before production. Reverse proxy must be integrated by operator, with HTTPS, body/rate limits and no direct public application port. Existing services untouched.
+初期実装ではサイズ制限付きJPEGをSQLiteのBLOBに格納し、画像とメタデータ、通知Outboxを同一トランザクションで確定する。公開静的画像ディレクトリは設けない。初期構成はアプリケーション1プロセス、監視・Outbox処理各1系統とし、複数ワーカーは未対応。将来の拡張にはリース・取得権管理が必要となる。
 
-Presentation HTML is isolated in dashboard.py; notification HTTP transport lives in ntfy.py. Viewer credential rotation invalidates previously issued cookies. Dashboard snapshots show the latest capture independently of paginated history, and scheduled versus expired slots based on activation and server time.
+ブラウザーのセキュリティ境界はオリジンである。同じオリジン内の兄弟パスは他サービスのスクリプトから隔離されない。専用HTTPSホスト名を使うか、すべての兄弟サービスを同等に信頼できることを確認する。
 
-Operational alerts only start at the persisted activation slot. Pre-activation frames are viewable but not an operational reference or notification source. Ingestion evaluates preceding expired slots under the same transaction before recovery; delayed monitoring cannot hide a completed outage. Outbox records, including undelivered ones, expire after one year.
+## デバイスAPI v1
+
+`POST /mailbox/api/v1/captures` にJPEGを直接送信する。Bearerトークンを使用し、X-Capture-Slotには正規形式のJST ISO-8601（+09:00）、X-Battery-MvとX-Rssiには任意の整数を指定する。認証情報がデバイスを識別する（初期は単一デバイス）。
+
+受信は撮影予定時刻から5分未満の区間のみ許可する。同じ画像の再送は成功、内容の異なる再送は409とする。v1では過去の撮影枠への補完送信は行わない。時刻はサーバー時計に照らして検証する。詳細は[API契約](../contracts/openapi.yaml)を参照。
+
+## Web UI・監視
+
+閲覧専用UIは独立した認証情報とサーバー側の不透明なセッショントークンを使用する。有効期限12時間、ログアウト、変更操作の厳格なOrigin確認、Secure/HttpOnly/SameSite=Strict Cookieを採用する。設定変更機能は後工程とする。
+
+撮影スケジュールは固定し、契約とファームウェアとの一致をテストする。MONITOR_START_SLOT（正規JST撮影枠）によって運用開始を明示し、DBに永続化する。未設定の新規DBでは監視を無効とする。開始前の枠は監視対象外。画像未着と認識不能は別状態である。
+
+初期認識は意図的にUNKNOWNとする。校正に実画像が必要であり、検証前に有無判定の精度を保証しない。電圧は生値で送信し、残量・20%警告には校正が必要。保持期限・バックアップは本番前に検証する。既存リバースプロキシへの統合は運用者が行い、HTTPS、本文サイズ・レート制限、アプリケーションポートの非公開を確保する。既存サービスは変更しない。
+
+HTML生成はdashboard.py、通知HTTP通信はntfy.pyに分離する。閲覧認証情報の変更で既存Cookieを無効化する。ダッシュボードはページ分割された履歴と独立して最新画像を表示し、運用開始時刻とサーバー時刻に基づき予定・期限切れ枠を表示する。
+
+運用開始前の撮影画像は閲覧できるが、運用中の比較基準や通知の発生源にはしない。受信時は復帰前に期限切れ枠を同一トランザクションで評価し、監視処理の遅延で途絶が消えないようにする。Outboxは未送信を含め1年で期限切れとする。
