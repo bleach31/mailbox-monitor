@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("mailbox_setup", Path(__file__).with_name("setup.py"))
 setup = importlib.util.module_from_spec(spec)
@@ -24,6 +25,16 @@ server {
 """
 
 class SetupTests(unittest.TestCase):
+    def test_empty_ntfy_directory_allowed(self):
+        with tempfile.TemporaryDirectory() as t:
+            directory=Path(t)
+            (directory/"data").mkdir()
+            with patch.object(setup,"run",return_value=""):
+                setup.check_ntfy_data(directory)
+            with patch.object(setup,"run",return_value=str(directory/"data"/"user.db")):
+                with self.assertRaises(setup.Stop):
+                    setup.check_ntfy_data(directory)
+
     def test_fresh_and_rerun(self):
         files={SITE:BASE}
         changes=setup.plan_proxy(files,HOST,True)
