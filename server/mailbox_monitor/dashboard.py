@@ -1,0 +1,64 @@
+"""HTML rendering only; no storage, authentication or external services."""
+from datetime import datetime
+from html import escape
+from urllib.parse import quote
+from .domain import JST, GRACE, slots, slot_key, next_slot
+
+CSS = """
+:root{color-scheme:light dark;font:16px system-ui;--line:#8885;--panel:#8881}
+body{max-width:800px;margin:auto;padding:1rem;line-height:1.5}header{display:flex;justify-content:space-between;align-items:center;gap:1rem}h1{font-size:1.5rem}h2{font-size:1rem;margin-top:1.5rem}.panel{border:1px solid var(--line);border-radius:12px;padding:1rem;margin:.8rem 0}.image{width:100%;height:auto;border-radius:8px;display:block}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.8rem}.slots{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.5rem}.slot{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:.5rem;text-align:center;font-size:.85rem}.label{display:block;opacity:.75;font-size:.8rem}.value{font-size:1.15rem;font-weight:600}li{padding:.45rem 0;border-bottom:1px solid var(--line)}button,input{font:inherit;padding:.5rem}a{color:inherit}nav{display:flex;justify-content:space-between}label{display:block;margin:1rem 0}
+"""
+
+def esc(v):
+    return escape(str(v if v is not None else "—"))
+
+def page(title, body):
+    return f'<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)}</title><style>{CSS}</style>{body}</html>'
+
+def render_login():
+    return page("Mailbox Login", """<h1>Mailbox Monitor</h1><div class="panel"><form action="/mailbox/login" method="post">
+<label>ユーザー名 <input name="user" autocomplete="username" required></label>
+<label>パスワード <input name="password" type="password" autocomplete="current-password" required></label>
+<button type="submit">ログイン</button></form></div>""")
+
+def img_url(row):
+    return "/mailbox/images/" + quote(row["slot"], safe="")
+
+def render_dashboard(state, latest, today, rows, more, now, number, battery_percent=None):
+    local = now.astimezone(JST)
+    activated = datetime.fromisoformat(state["activated"]) if state["activated"] else None
+    received = {r["slot"] for r in today}
+    tiles = []
+    for slot in slots(local.date()):
+        if slot_key(slot) in received:
+            status = "受信済"
+        elif activated is None or slot < activated:
+            status = "監視対象外"
+        elif now < slot:
+            status = "予定"
+        elif now < slot + GRACE:
+            status = "受信待ち"
+        else:
+            status = "未着"
+        tiles.append(f'<div class="slot">{slot:%H:%M}<span class="label">{status}</span></div>')
+    occupancy = {"EMPTY":"郵便物なし","OCCUPIED":"郵便物あり","UNKNOWN":"判定不能"}
+    health = {"NORMAL":"正常","DEGRADED":"1回未着","OFFLINE":"通信途絶","UNKNOWN":"未確定"}
+    image = f'<img class="image" alt="最新撮影画像" src="{img_url(latest)}">' if latest and latest["has_image"] else "<p>閲覧可能な画像なし</p>"
+    history = "".join(f'<li>{esc(r["slot"])} — {esc(occupancy.get(r["occupancy"],r["occupancy"]))} '+
+                      (f'<a href="{img_url(r)}">画像</a>' if r["has_image"] else "")+"</li>" for r in rows)
+    prev = f'<a href="/mailbox/?page={number-1}">前へ</a>' if number>1 else "<span></span>"
+    nxt = f'<a href="/mailbox/?page={number+1}">次へ</a>' if more else "<span></span>"
+    def stat(label,value):
+        return f'<div><span class="label">{esc(label)}</span><span class="value">{esc(value)}</span></div>'
+    values = "".join((stat("最終撮影",latest["slot"] if latest else None),
+                      stat("次回撮影",slot_key(next_slot(now))),
+                      stat("電池電圧 (mV)",latest["battery"] if latest else None),
+                      stat("推定残量 (%)",battery_percent),
+                      stat("Wi-Fi RSSI (dBm)",latest["rssi"] if latest else None)))
+    return page("Mailbox Monitor", f"""<header><h1>Mailbox Monitor</h1><form action="/mailbox/logout" method="post"><button>ログアウト</button></form></header>
+<div class="panel"><span class="label">最後の画像による判定</span><span class="value">{esc(occupancy.get(state["occupancy"]))}</span>
+<p>通信: {esc(health.get(state["health"]))} / 監視: {"有効" if activated and now>=activated else "開始前"}</p>
+<p>最終正常判定: {esc(occupancy.get(state["last_known"]))} / 判定理由: {esc(latest["reason"] if latest else None)}</p>
+{image}<div class="grid">{values}</div></div>
+<h2>本日の撮影状況 (JST)</h2><div class="slots">{"".join(tiles)}</div>
+<h2>撮影履歴 (30日)</h2><ul>{history}</ul><nav>{prev}<span>{number}</span>{nxt}</nav>""")

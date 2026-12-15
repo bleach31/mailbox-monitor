@@ -1,0 +1,189 @@
+from datetime import datetime, timedelta
+from io import BytesIO
+from PIL import Image
+from fastapi.testclient import TestClient
+from mailbox_monitor.domain import JST, next_slot, due_slots, slot_key, transition
+from mailbox_monitor.main import create_app
+from mailbox_monitor.storage import Store
+
+def dt(h, m=0):
+    return datetime(2026, 12, 15, h, m, tzinfo=JST)
+
+def test_schedule():
+    assert next_slot(dt(20)).hour == 21
+    assert next_slot(dt(21)).date().day == 16
+    assert next_slot(dt(21)).hour == 8
+    assert due_slots(dt(21,4), dt(20)) == [dt(20)]
+    assert due_slots(dt(21,5), dt(20)) == [dt(20),dt(21)]
+
+def test_unknown_preserves_known():
+    assert transition("OCCUPIED","OCCUPIED","UNKNOWN") == ("OCCUPIED","unknown")
+    assert transition("UNKNOWN","OCCUPIED","OCCUPIED") == ("OCCUPIED",None)
+
+def test_monitor_persistence(tmp_path):
+    path = tmp_path / "db"
+    s = Store(path,dt(8))
+    s.monitor(dt(10,5))
+    assert s.snapshot()[0]["health"] == "OFFLINE"
+    s = Store(path,dt(12))
+    s.monitor(dt(12,5))
+    assert s.pending()["event"] == "offline"
+    s.mark_sent(s.pending()["id"])
+    assert s.pending() is None
+    s.ingest(dt(14),dt(14),"hash",b"x",None,None,"UNKNOWN","test")
+    assert s.snapshot()[0]["health"] == "NORMAL"
+    assert s.pending()["event"] == "recovered"
+
+def test_authenticated_ingestion(tmp_path):
+    clock = lambda: dt(8,1)
+    s = Store(tmp_path/"db",dt(8))
+    app = create_app(s,"d"*32,"v"*32,clock=clock)
+    client = TestClient(app, base_url="https://testserver", follow_redirects=False)
+    endpoint = "/mailbox/api/v1/captures"
+    image = BytesIO()
+    Image.new("RGB",(64,64)).save(image,"JPEG")
+    body = image.getvalue()
+    headers = {"Authorization":"Bearer "+"d"*32,"Content-Type":"image/jpeg","X-Capture-Slot":slot_key(dt(8))}
+    assert client.post(endpoint,content=body).status_code == 401
+    assert client.get("/mailbox/").status_code == 303
+    assert client.post(endpoint,content=b"bad",headers=headers).status_code == 422
+    assert client.post(endpoint,content=body,headers=headers).json()["status"] == "accepted"
+    assert client.post(endpoint,content=body,headers=headers).json()["status"] == "duplicate"
+    assert client.post(endpoint,content=body+b"extra",headers=headers).status_code == 409
+    path = "/mailbox/images/"+slot_key(dt(8))
+    assert client.get(path).status_code == 401
+    login = client.post("/mailbox/login", data={"user":"viewer","password":"v"*32},headers={"Origin":"https://testserver"})
+    assert login.status_code == 303
+    assert client.get("/mailbox/").status_code == 200
+    assert client.get(path).headers["content-type"] == "image/jpeg"
+    assert s.snapshot()[0]["occupancy"] == "UNKNOWN"
+
+
+def test_schedule_boundary_and_night(tmp_path):
+    from mailbox_monitor.domain import accepts, health_at
+    assert accepts(dt(8), dt(8))
+    assert not accepts(dt(8), dt(8,5))
+    s = Store(tmp_path/"db", dt(20))
+    s.ingest(dt(20),dt(20),"a",b"x",None,None,"UNKNOWN","test")
+    s.ingest(dt(21),dt(21),"b",b"x",None,None,"UNKNOWN","test")
+    tomorrow = dt(8)+timedelta(days=1)
+    s.monitor(tomorrow-timedelta(minutes=1))
+    assert s.snapshot()[0]["health"] == "NORMAL"
+    s.monitor(tomorrow+timedelta(minutes=5))
+    assert s.snapshot()[0]["health"] == "DEGRADED"
+    s.monitor(tomorrow+timedelta(hours=2,minutes=5))
+    assert s.snapshot()[0]["health"] == "OFFLINE"
+
+def test_explicit_enrollment(tmp_path):
+    path = tmp_path/"db"
+    s = Store(path)
+    s.monitor(dt(21,5))
+    assert s.snapshot()[0]["health"] == "UNKNOWN"
+    assert s.pending() is None
+    s = Store(path,dt(20))
+    s.monitor(dt(21,5))
+    assert s.pending()["event"] == "offline"
+    s = Store(path,dt(21))
+    assert s.snapshot()[0]["activated"] == slot_key(dt(20))
+
+def test_retention_and_stale(tmp_path):
+    s = Store(tmp_path/"db",dt(8))
+    s.ingest(dt(10),dt(10),"a",b"x",None,None,"UNKNOWN","test")
+    assert s.ingest(dt(8),dt(8),"b",b"x",None,None,"EMPTY","test") == "stale"
+    assert s.image(slot_key(dt(10)),dt(10)+timedelta(days=30)) == b"x"
+    assert s.image(slot_key(dt(10)),dt(10)+timedelta(days=31)) is None
+    s.retain(dt(10)+timedelta(days=31))
+    assert s.snapshot()[1][0]["has_image"] == 0
+    s.retain(dt(10)+timedelta(days=366))
+    assert not s.snapshot()[1]
+
+def test_api_rejects_cross_role_and_bad_metadata(tmp_path):
+    s = Store(tmp_path/"db",dt(8))
+    client = TestClient(create_app(s,"d"*32,"v"*32,clock=lambda:dt(8,1)),base_url="https://testserver",follow_redirects=False)
+    endpoint = "/mailbox/api/v1/captures"
+    headers = {"Authorization":"Bearer "+"d"*32,"Content-Type":"image/jpeg","X-Capture-Slot":slot_key(dt(8))}
+    assert client.get("/mailbox/",headers={"Authorization":headers["Authorization"]}).status_code == 303
+    assert client.post(endpoint,content=b"x",auth=("viewer","v"*32)).status_code == 401
+    assert client.post(endpoint,content=b"x"*524289,headers=headers).status_code == 413
+    assert client.post(endpoint,content=b"x",headers={**headers,"X-Rssi":"1"}).status_code == 422
+    client.post("/mailbox/login",data={"user":"viewer","password":"v"*32},headers={"Origin":"https://testserver"})
+    assert client.post(endpoint,content=b"x").status_code == 401
+    response = client.get("/mailbox/")
+    assert response.headers["cache-control"] == "no-store"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+
+
+def test_sessions_csrf_expiry_revocation(tmp_path):
+    from mailbox_monitor.auth import COOKIE
+    now = [dt(8)]
+    client = TestClient(create_app(Store(tmp_path/"db"),"d"*32,"v"*32,clock=lambda:now[0]),
+                        base_url="https://testserver", follow_redirects=False)
+    data = {"user":"viewer","password":"v"*32}
+    origin = {"Origin":"https://testserver"}
+    assert client.post("/mailbox/login",data=data).status_code == 403
+    assert client.post("/mailbox/login",data=data,headers={"Origin":"https://evil.invalid"}).status_code == 403
+    assert client.post("/mailbox/login",data={**data,"password":"wrong"},headers=origin).status_code == 401
+    response = client.post("/mailbox/login",data=data,headers=origin)
+    assert response.status_code == 303
+    cookie = response.headers["set-cookie"].lower()
+    assert all(x in cookie for x in ("secure","httponly","samesite=strict","path=/mailbox/"))
+    old = client.cookies[COOKIE]
+    assert client.get("/mailbox/").status_code == 200
+    assert client.post("/mailbox/logout").status_code == 403
+    assert client.get("/mailbox/").status_code == 200
+    assert client.post("/mailbox/logout",headers=origin).status_code == 303
+    client.cookies.set(COOKIE,old,path="/mailbox/",domain="testserver.local")
+    assert client.get("/mailbox/").status_code == 303
+    client.cookies.clear()
+    client.post("/mailbox/login",data=data,headers=origin)
+    now[0] += timedelta(hours=12)
+    assert client.get("/mailbox/").status_code == 303
+
+
+def test_credential_rotation_and_dashboard(tmp_path):
+    from mailbox_monitor.auth import ViewerSessions
+    s = Store(tmp_path/"db",dt(8))
+    first = ViewerSessions(s,"viewer","v"*32,lambda:dt(8))
+    token = first.login("viewer","v"*32)
+    assert first.valid(token)
+    rotated = ViewerSessions(s,"viewer","w"*32,lambda:dt(8))
+    assert not rotated.valid(token)
+    client = TestClient(create_app(s,"d"*32,"w"*32,clock=lambda:dt(10,5)),
+                        base_url="https://testserver",follow_redirects=False)
+    assert client.post("/mailbox/login",data={"user":"viewer","password":"w"*32},
+                       headers={"Origin":"https://testserver"}).status_code == 303
+    response = client.get("/mailbox/")
+    assert response.status_code == 200
+    assert "08:00" in response.text and "21:00" in response.text and "未着" in response.text
+    assert client.get("/mailbox/?page=0").status_code == 400
+    assert client.get("/mailbox/?page=2").status_code == 200
+
+
+def test_outbox_backoff_and_restart(tmp_path):
+    import pytest
+    from mailbox_monitor.delivery import deliver_one
+    path=tmp_path/"db"
+    store=Store(path,dt(8))
+    store.monitor(dt(10,5))
+    first=store.pending()
+    store.ingest(dt(12),dt(12),"digest",b"x",None,None,"UNKNOWN","test")
+    now=[dt(12)]
+    def fail(item):
+        raise OSError("offline")
+    with pytest.raises(OSError):
+        deliver_one(store,fail,lambda:now[0])
+    store=Store(path)
+    sent=[]
+    assert deliver_one(store,lambda item: sent.append(item["event"]),lambda:now[0])
+    assert sent==["recovered"]
+    assert not deliver_one(store,lambda item:None,lambda:now[0])
+    now[0]+=timedelta(seconds=60)
+    with pytest.raises(OSError):
+        deliver_one(store,fail,lambda:now[0])
+    assert store.pending()["attempts"]==2
+    now[0]+=timedelta(seconds=119)
+    assert not deliver_one(store,lambda item:None,lambda:now[0])
+    now[0]+=timedelta(seconds=1)
+    assert deliver_one(store,lambda item:sent.append(item["event"]),lambda:now[0])
+    assert sent==["recovered","offline"]
+    assert store.pending() is None

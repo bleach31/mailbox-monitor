@@ -1,0 +1,68 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+  schedule:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: g++ -std=c++17 -Wall -Wextra -Werror firmware/tests/schedule.cpp -o /tmp/mailbox-schedule
+      - run: /tmp/mailbox-schedule
+      - run: g++ -std=c++17 -Wall -Wextra -Werror firmware/tests/cycle.cpp -o /tmp/mailbox-cycle
+      - run: /tmp/mailbox-cycle
+      - run: g++ -std=c++17 -Wall -Wextra -Werror firmware/tests/rtc_codec.cpp -o /tmp/mailbox-rtc
+      - run: /tmp/mailbox-rtc
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install platformio==6.1.18
+      - run: pio run -d firmware
+      - run: pio pkg list -d firmware
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pip-audit
+      - run: pip-audit -r server/requirements.txt --strict
+  container:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f deploy/Dockerfile -t mailbox-monitor:ci .
+      - run: bash deploy/ci-runtime-test.sh
+      - run: docker compose --env-file deploy/ntfy/.env.example -f deploy/ntfy/compose.yaml config -q
+      - run: docker pull binwiederhier/ntfy:v2.38.4
+      - run: docker run --rm binwiederhier/ntfy:v2.38.4 --version
+      - run: bash deploy/ntfy/ci-acl-test.sh
+  hardware-cad:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y openscad
+      - run: openscad -o /tmp/timercam_f_wall_holder.stl hardware/timercam_f_wall_holder.scad
+      - uses: actions/upload-artifact@v4
+        with:
+          name: timercam-f-wall-holder-rev-a
+          path: /tmp/timercam_f_wall_holder.stl

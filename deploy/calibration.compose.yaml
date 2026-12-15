@@ -1,0 +1,6 @@
+services:
+  mailbox:
+    volumes:
+      - ./calibration:/calibration:ro
+    environment:
+      CALIBRATION_DIR: /calibration

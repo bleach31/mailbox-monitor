@@ -1,0 +1,25 @@
+services:
+  ntfy:
+    image: binwiederhier/ntfy:v2.38.4
+    command: ["serve"]
+    user: "${NTFY_UID:-10001}:${NTFY_GID:-10001}"
+    environment:
+      NTFY_BASE_URL: "${NTFY_BASE_URL:?Set the external HTTPS origin}"
+      NTFY_LISTEN_HTTP: ":8080"
+      NTFY_BEHIND_PROXY: "true"
+      NTFY_AUTH_FILE: /var/lib/ntfy/user.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+      NTFY_CACHE_DURATION: 24h
+      NTFY_ENABLE_LOGIN: "true"
+    ports:
+      - "127.0.0.1:18081:8080"
+    volumes:
+      - ./data:/var/lib/ntfy
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped

@@ -1,0 +1,253 @@
+"""SQLite adapter: one transaction per capture or monitor evaluation."""
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from .domain import JST, accepts, health_at, slot_key, transition
+from .battery import low_battery_state
+
+SCHEMA_VERSION = 1
+
+class Store:
+    def __init__(self, path, activated=None, battery_curve=None):
+        self.path = path
+        self.battery_curve = battery_curve
+        if activated is not None and activated.tzinfo is None:
+            raise ValueError("activation timezone required")
+        with self.tx() as db:
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version > SCHEMA_VERSION:
+                raise RuntimeError("database schema is newer than this application")
+            # executescript implicitly commits an active transaction; execute
+            # each static DDL statement under the original BEGIN IMMEDIATE.
+            schema = """
+            CREATE TABLE IF NOT EXISTS capture(slot TEXT PRIMARY KEY, received TEXT NOT NULL,
+              digest TEXT NOT NULL, jpeg BLOB, battery INTEGER, rssi INTEGER,
+              occupancy TEXT NOT NULL, reason TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY CHECK(id=1),
+              activated TEXT NOT NULL, occupancy TEXT NOT NULL, last_known TEXT NOT NULL,
+              health TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS viewer_session(digest TEXT PRIMARY KEY, expires TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY, event TEXT NOT NULL,
+              slot TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0, UNIQUE(event,slot));
+            CREATE TABLE IF NOT EXISTS auth_generation(id INTEGER PRIMARY KEY CHECK(id=1),
+              fingerprint TEXT NOT NULL);
+            """
+            for statement in schema.split(";"):
+                if statement.strip():
+                    db.execute(statement)
+            # Upgrade the original PoC database without discarding queued events.
+            columns = {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}
+            if "attempts" not in columns:
+                db.execute("ALTER TABLE outbox ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
+            if "next_attempt" not in columns:
+                db.execute("ALTER TABLE outbox ADD COLUMN next_attempt TEXT")
+            capture_columns = {r["name"] for r in db.execute("PRAGMA table_info(capture)")}
+            if "detector_revision" not in capture_columns:
+                db.execute("ALTER TABLE capture ADD COLUMN detector_revision TEXT NOT NULL DEFAULT 'legacy'")
+            state_columns = {r["name"] for r in db.execute("PRAGMA table_info(state)")}
+            if "battery_health" not in state_columns:
+                db.execute("ALTER TABLE state ADD COLUMN battery_health TEXT NOT NULL DEFAULT 'UNKNOWN'")
+            db.execute("INSERT OR IGNORE INTO state(id,activated,occupancy,last_known,health) VALUES(1,?,?,?,?)",
+                       (slot_key(activated) if activated is not None else "", "UNKNOWN", "UNKNOWN", "UNKNOWN"))
+            # First explicit enrollment enables an existing staging database.
+            if activated is not None:
+                db.execute("UPDATE state SET activated=?,health='UNKNOWN' WHERE id=1 AND activated=''",
+                           (slot_key(activated),))
+            db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+    @contextmanager
+    def tx(self):
+        db = sqlite3.connect(self.path, timeout=5, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA secure_delete=ON")
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            yield db
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def classify_and_ingest(self, slot, clock, digest, jpeg, battery, rssi, detector):
+        # Evaluate the deadline after acquiring the same lock used by the monitor.
+        # An expired request cannot overwrite state after a missed-slot decision.
+        with self.tx() as db:
+            now = clock()
+            if not accepts(slot, now):
+                raise ValueError("slot outside acceptance window")
+            key = slot_key(slot)
+            existing = db.execute("SELECT digest FROM capture WHERE slot=?", (key,)).fetchone()
+            if existing:
+                return "duplicate" if existing["digest"] == digest else "conflict"
+            latest = db.execute("SELECT max(slot) FROM capture").fetchone()[0]
+            if latest is not None and latest > key:
+                return "stale"
+            state = db.execute("SELECT activated FROM state WHERE id=1").fetchone()
+            revision = getattr(detector,"revision","injected")
+            cutoff = state["activated"] if state["activated"] and key >= state["activated"] else ""
+            # Every change starts a new comparison epoch, including a change back.
+            other = db.execute("SELECT max(slot) FROM capture WHERE slot>=? AND detector_revision!=?",
+                               (cutoff,revision)).fetchone()[0] or ""
+            prior = db.execute("SELECT occupancy,jpeg FROM capture WHERE occupancy!='UNKNOWN' AND detector_revision=? AND slot>=? AND slot>? AND slot>=? ORDER BY slot DESC LIMIT 1",
+                               (revision,cutoff,other,slot_key(now-timedelta(days=30)))).fetchone()
+            previous = prior["jpeg"] if prior and prior["occupancy"]=="OCCUPIED" else None
+            result = detector(jpeg, previous)
+            return self._ingest(db,slot,now,digest,jpeg,battery,rssi,result.occupancy,result.reason,result.added,revision)
+
+    def ingest(self, slot, now, digest, jpeg, battery, rssi, occupancy, reason, added=False):
+        with self.tx() as db:
+            return self._ingest(db,slot,now,digest,jpeg,battery,rssi,occupancy,reason,added)
+
+    def _ingest(self, db, slot, now, digest, jpeg, battery, rssi, occupancy, reason, added, revision="injected"):
+        key = slot_key(slot)
+        row = db.execute("SELECT digest FROM capture WHERE slot=?", (key,)).fetchone()
+        if row:
+            return "duplicate" if row["digest"] == digest else "conflict"
+        state = db.execute("SELECT * FROM state WHERE id=1").fetchone()
+        latest = db.execute("SELECT max(slot) FROM capture").fetchone()[0]
+        if latest is not None and latest > key:
+            return "stale"
+        active = bool(state["activated"] and key >= state["activated"])
+        prior_active = db.execute("SELECT max(slot) FROM capture WHERE slot>=?", (state["activated"],)).fetchone()[0] if active else None
+        previous, last_known = state["occupancy"], state["last_known"]
+        latest_revision = db.execute("SELECT detector_revision FROM capture ORDER BY slot DESC LIMIT 1").fetchone()
+        if (active and prior_active is None) or (latest_revision and latest_revision["detector_revision"] != revision):
+            previous = last_known = "UNKNOWN"
+        known, event = transition(previous, last_known, occupancy, added)
+        # A first operational or newly calibrated frame may itself be unusable.
+        # Uncalibrated commissioning is intentionally quiet.
+        if active and occupancy=="UNKNOWN" and revision.startswith("reference-v1:") and (
+                prior_active is None or (latest_revision and latest_revision["detector_revision"]!=revision)):
+            event="unknown"
+        # A server restart or delayed monitor tick must not hide a completed outage.
+        # Evaluate previous slots before the new capture is visible.
+        missed_health, due = health_at(now, datetime.fromisoformat(state["activated"]),
+                            datetime.fromisoformat(prior_active) if prior_active else None) if active else ("UNKNOWN",None)
+        was_offline = active and (state["health"]=="OFFLINE" or missed_health=="OFFLINE")
+        if active and missed_health=="OFFLINE" and state["health"]!="OFFLINE":
+            self.enqueue(db,"offline",slot_key(due))
+        db.execute("INSERT INTO capture(slot,received,digest,jpeg,battery,rssi,occupancy,reason,detector_revision) VALUES(?,?,?,?,?,?,?,?,?)",
+                   (key, slot_key(now), digest, jpeg, battery, rssi, occupancy, reason, revision))
+        db.execute("UPDATE state SET occupancy=?,last_known=? WHERE id=1", (occupancy, known))
+        if active and event:
+            self.enqueue(db, event, key)
+        if active:
+            if self.battery_curve:
+                health, alert = low_battery_state(state["battery_health"],self.battery_curve.estimate(battery))
+                db.execute("UPDATE state SET battery_health=? WHERE id=1",(health,))
+                if alert:
+                    self.enqueue(db,"low_battery",key)
+            if was_offline:
+                self.enqueue(db, "recovered", key)
+            db.execute("UPDATE state SET health='NORMAL' WHERE id=1")
+        return "accepted"
+
+    @staticmethod
+    def enqueue(db, event, key):
+        db.execute("INSERT OR IGNORE INTO outbox(event,slot) VALUES(?,?)", (event, key))
+
+    def monitor(self, now):
+        with self.tx() as db:
+            state = db.execute("SELECT * FROM state WHERE id=1").fetchone()
+            if not state["activated"]:
+                return
+            recent = db.execute("SELECT max(slot) FROM capture WHERE slot>=?", (state["activated"],)).fetchone()[0]
+            health, due = health_at(now, datetime.fromisoformat(state["activated"]),
+                                    datetime.fromisoformat(recent) if recent else None)
+            if health == "OFFLINE" and state["health"] != "OFFLINE":
+                self.enqueue(db, "offline", slot_key(due))
+            db.execute("UPDATE state SET health=? WHERE id=1", (health,))
+
+    def snapshot(self):
+        with self.tx() as db:
+            state = dict(db.execute("SELECT * FROM state WHERE id=1").fetchone())
+            rows = [dict(r) for r in db.execute(
+                "SELECT slot,received,battery,rssi,occupancy,reason,jpeg IS NOT NULL AS has_image FROM capture ORDER BY slot DESC LIMIT 32")]
+            return state, rows
+
+    def dashboard(self, now, page):
+        """Consistent snapshot; image history pagination independent of latest capture."""
+        fields = "slot,received,battery,rssi,occupancy,reason,jpeg IS NOT NULL AS has_image"
+        start = now.astimezone(JST).replace(hour=0,minute=0,second=0,microsecond=0)
+        end = start+timedelta(days=1)
+        with self.tx() as db:
+            state = dict(db.execute("SELECT * FROM state WHERE id=1").fetchone())
+            latest = db.execute(f"SELECT {fields} FROM capture ORDER BY slot DESC LIMIT 1").fetchone()
+            today = [dict(r) for r in db.execute(f"SELECT {fields} FROM capture WHERE slot>=? AND slot<? ORDER BY slot",
+                     (slot_key(start),slot_key(end)))]
+            rows = [dict(r) for r in db.execute(f"SELECT {fields} FROM capture WHERE slot>=? ORDER BY slot DESC LIMIT 33 OFFSET ?",
+                    (slot_key(now-timedelta(days=30)),(page-1)*32))]
+            cutoff = slot_key(now-timedelta(days=30))
+            latest = dict(latest) if latest else None
+            if latest and latest["slot"] < cutoff:
+                latest["has_image"] = 0
+            return state, latest, today, rows[:32], len(rows)>32
+
+    def image(self, key, now):
+        with self.tx() as db:
+            row = db.execute("SELECT jpeg FROM capture WHERE slot=? AND slot>=?",
+                             (key, slot_key(now-timedelta(days=30)))).fetchone()
+            return row[0] if row else None
+
+    def pending(self, now=None):
+        with self.tx() as db:
+            if now is None:
+                row = db.execute("SELECT * FROM outbox WHERE sent=0 ORDER BY id LIMIT 1").fetchone()
+            else:
+                row = db.execute(
+                    "SELECT * FROM outbox WHERE sent=0 AND (next_attempt IS NULL OR next_attempt<=?) ORDER BY id LIMIT 1",
+                    (slot_key(now),)).fetchone()
+            return dict(row) if row else None
+
+    def defer(self, item_id, now):
+        with self.tx() as db:
+            row = db.execute("SELECT attempts FROM outbox WHERE id=? AND sent=0", (item_id,)).fetchone()
+            if row is None:
+                return
+            attempts = row["attempts"] + 1
+            seconds = min(3600, 60 * (2 ** min(attempts-1, 6)))
+            db.execute("UPDATE outbox SET attempts=?,next_attempt=? WHERE id=? AND sent=0",
+                       (attempts,slot_key(now+timedelta(seconds=seconds)),item_id))
+
+    def mark_sent(self, item_id):
+        with self.tx() as db:
+            db.execute("UPDATE outbox SET sent=1 WHERE id=?", (item_id,))
+
+    def configure_viewer(self, fingerprint):
+        with self.tx() as db:
+            row = db.execute("SELECT fingerprint FROM auth_generation WHERE id=1").fetchone()
+            if row is None or row["fingerprint"] != fingerprint:
+                db.execute("DELETE FROM viewer_session")
+                db.execute("INSERT OR REPLACE INTO auth_generation VALUES(1,?)",(fingerprint,))
+
+    def create_session(self, digest, now, expires, fingerprint=None):
+        with self.tx() as db:
+            db.execute("DELETE FROM viewer_session WHERE expires<=?", (slot_key(now),))
+            if fingerprint is not None and not db.execute(
+                    "SELECT 1 FROM auth_generation WHERE id=1 AND fingerprint=?",(fingerprint,)).fetchone():
+                raise ValueError("stale viewer configuration")
+            # Keep a bounded number of sessions; refuse rather than silently revoke others.
+            if db.execute("SELECT count(*) FROM viewer_session").fetchone()[0] >= 64:
+                raise ValueError("too many active sessions")
+            db.execute("INSERT INTO viewer_session VALUES(?,?)", (digest, slot_key(expires)))
+
+    def session_valid(self, digest, now, fingerprint=None):
+        with self.tx() as db:
+            if fingerprint is not None and not db.execute(
+                    "SELECT 1 FROM auth_generation WHERE id=1 AND fingerprint=?",(fingerprint,)).fetchone():
+                return False
+            return db.execute("SELECT 1 FROM viewer_session WHERE digest=? AND expires>?",
+                              (digest, slot_key(now))).fetchone() is not None
+
+    def revoke_session(self, digest):
+        with self.tx() as db:
+            db.execute("DELETE FROM viewer_session WHERE digest=?", (digest,))
+
+    def retain(self, now):
+        with self.tx() as db:
+            db.execute("UPDATE capture SET jpeg=NULL WHERE slot<? AND jpeg IS NOT NULL", (slot_key(now-timedelta(days=30)),))
+            db.execute("DELETE FROM capture WHERE slot<?", (slot_key(now-timedelta(days=365)),))
+            db.execute("DELETE FROM outbox WHERE slot<?", (slot_key(now-timedelta(days=365)),))
+            db.execute("DELETE FROM viewer_session WHERE expires<=?", (slot_key(now),))

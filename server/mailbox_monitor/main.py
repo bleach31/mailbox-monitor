@@ -1,0 +1,192 @@
+"""HTTP presentation and composition root."""
+import asyncio
+import logging
+import os
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import parse_qs
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, Response, RedirectResponse
+from starlette.concurrency import run_in_threadpool
+from .application import CaptureService
+from .delivery import deliver_one
+from .auth import COOKIE, SESSION_TTL, ViewerSessions, same, validate_origin
+from .domain import parse_slot
+from .imaging import MAX_BYTES, validate_jpeg
+from .detector import UncalibratedDetector, load_detector
+from .battery import load_curve
+from .storage import Store
+from .ntfy import notifier
+from .dashboard import render_dashboard, render_login
+
+log = logging.getLogger(__name__)
+PREFIX = "/mailbox"
+
+def create_app(store, device_token, viewer_password, viewer_user="viewer", clock=lambda: datetime.now(timezone.utc), notify=None, public_origin="https://testserver", detector=None):
+    if min(len(device_token), len(viewer_password)) < 24 or same(device_token, viewer_password):
+        raise ValueError("distinct credentials of at least 24 characters required")
+    public_origin = validate_origin(public_origin)
+    sessions = ViewerSessions(store, viewer_user, viewer_password, clock)
+    service = CaptureService(store, validate_jpeg, detector or UncalibratedDetector(), clock)
+
+    async def maintenance():
+        while True:
+            for label, operation in (("monitor", store.monitor), ("retention", store.retain)):
+                try:
+                    await run_in_threadpool(operation, clock())
+                except Exception:
+                    log.warning("%s operation failed", label)
+            await asyncio.sleep(60)
+
+    async def delivery():
+        while True:
+            try:
+                await run_in_threadpool(deliver_one, store, notify, clock)
+            except Exception:
+                log.warning("notification operation failed")
+            await asyncio.sleep(15)
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        tasks = [asyncio.create_task(maintenance())]
+        if notify:
+            tasks.append(asyncio.create_task(delivery()))
+        try:
+            yield
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan, redirect_slashes=False)
+
+    @app.get(PREFIX, include_in_schema=False)
+    async def mailbox_root():
+        return RedirectResponse(PREFIX + "/", status_code=308)
+
+    @app.middleware("http")
+    async def security_headers(request, call_next):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        return response
+
+    async def viewer(request):
+        if not await run_in_threadpool(sessions.valid, request.cookies.get(COOKIE)):
+            raise HTTPException(401, "authentication required")
+
+    def require_origin(request):
+        # Strict Origin check for browser state-changing operations (including login).
+        if request.headers.get("origin") != public_origin:
+            raise HTTPException(403, "invalid origin")
+
+    @app.get(PREFIX + "/login")
+    async def login_page():
+        return HTMLResponse(render_login())
+
+    @app.post(PREFIX + "/login")
+    async def login(request: Request):
+        require_origin(request)
+        if request.headers.get("content-type", "").split(";")[0] != "application/x-www-form-urlencoded":
+            raise HTTPException(415, "form required")
+        data = bytearray()
+        try:
+            async with asyncio.timeout(5):
+                async for chunk in request.stream():
+                    if len(data) + len(chunk) > 4096:
+                        raise HTTPException(413, "form too large")
+                    data.extend(chunk)
+            fields = parse_qs(data.decode("utf-8"), max_num_fields=2, strict_parsing=True, errors="strict")
+            if set(fields) != {"user", "password"} or any(len(v)!=1 for v in fields.values()):
+                raise ValueError("invalid form")
+            token = await run_in_threadpool(sessions.login, fields["user"][0], fields["password"][0])
+        except TimeoutError:
+            raise HTTPException(408, "form deadline exceeded")
+        except (ValueError, UnicodeError):
+            raise HTTPException(400, "invalid login request")
+        if token is None:
+            raise HTTPException(401, "authentication failed")
+        await run_in_threadpool(sessions.revoke, request.cookies.get(COOKIE))
+        response = RedirectResponse(PREFIX + "/", status_code=303)
+        response.set_cookie(COOKIE, token, max_age=int(SESSION_TTL.total_seconds()),
+                            secure=True, httponly=True, samesite="strict", path=PREFIX+"/")
+        return response
+
+    @app.post(PREFIX + "/logout")
+    async def logout(request: Request):
+        require_origin(request)
+        await run_in_threadpool(sessions.revoke, request.cookies.get(COOKIE))
+        response = RedirectResponse(PREFIX + "/login", status_code=303)
+        response.delete_cookie(COOKIE, path=PREFIX+"/", secure=True, httponly=True, samesite="strict")
+        return response
+
+    @app.post(PREFIX + "/api/v1/captures")
+    async def capture(request: Request):
+        if not same(request.headers.get("authorization", ""), "Bearer " + device_token):
+            raise HTTPException(401, "authentication required")
+        if request.headers.get("content-type", "").split(";")[0].lower() != "image/jpeg":
+            raise HTTPException(415, "JPEG required")
+        data = bytearray()
+        try:
+            async with asyncio.timeout(10):
+                async for chunk in request.stream():
+                    if len(data) + len(chunk) > MAX_BYTES:
+                        raise HTTPException(413, "image too large")
+                    data.extend(chunk)
+        except TimeoutError:
+            raise HTTPException(408, "upload deadline exceeded")
+        def optional_int(name, lo, hi):
+            value = request.headers.get(name)
+            if value is None:
+                return None
+            n = int(value)
+            if not lo <= n <= hi:
+                raise ValueError("invalid metadata")
+            return n
+        try:
+            result = await run_in_threadpool(service.receive, request.headers.get("x-capture-slot", ""),
+                bytes(data), optional_int("x-battery-mv", 0, 6000), optional_int("x-rssi", -127, 0))
+        except (ValueError, OverflowError):
+            raise HTTPException(422, "invalid capture")
+        if result in {"conflict", "stale"}:
+            raise HTTPException(409, "slot already contains different image")
+        return {"status": result}
+
+    @app.get(PREFIX + "/")
+    async def dashboard(request: Request):
+        if not await run_in_threadpool(sessions.valid, request.cookies.get(COOKIE)):
+            return RedirectResponse(PREFIX + "/login", status_code=303)
+        try:
+            page = int(request.query_params.get("page", "1"))
+            if not 1 <= page <= 100:
+                raise ValueError
+        except ValueError:
+            raise HTTPException(400, "invalid page")
+        now = clock()
+        state, latest, today, rows, more = await run_in_threadpool(store.dashboard, now, page)
+        return HTMLResponse(render_dashboard(state, latest, today, rows, more, now, page,
+                                             store.battery_curve.estimate(latest["battery"]) if latest and store.battery_curve else None))
+
+    @app.get(PREFIX + "/images/{key}")
+    async def get_image(request: Request, key: str):
+        await viewer(request)
+        data = await run_in_threadpool(store.image, key, clock())
+        if data is None:
+            raise HTTPException(404, "not found")
+        return Response(data, media_type="image/jpeg")
+    return app
+
+def from_env():
+    clock = lambda: datetime.now(timezone.utc)
+    token, password = os.environ["DEVICE_TOKEN"], os.environ["VIEWER_PASSWORD"]
+    url = os.environ.get("NTFY_URL")
+    send = notifier(url, os.environ["NTFY_TOKEN"], os.environ["DASHBOARD_URL"]) if url else None
+    path = Path(os.environ.get("DB_PATH", "/data/mailbox.sqlite"))
+    activation = os.environ.get("MONITOR_START_SLOT")
+    start = parse_slot(activation) if activation else None
+    return create_app(Store(path, start, load_curve(os.environ.get("BATTERY_CURVE"))), token, password, os.environ.get("VIEWER_USER", "viewer"), clock, send,
+                      public_origin=os.environ["PUBLIC_ORIGIN"], detector=load_detector(os.environ.get("CALIBRATION_DIR")))
