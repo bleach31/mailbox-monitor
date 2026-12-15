@@ -1,0 +1,9 @@
+**/.env
+**/.env.*
+**/secrets
+**/data
+**/*.sqlite*
+**/__pycache__
+**/.venv
+.git
+firmware/include/local_config.h
