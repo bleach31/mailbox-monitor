@@ -70,7 +70,7 @@ flowchart LR
 |---|---|---|
 | 写真が来ない | 次の撮影時刻・受信猶予 | 電池、2.4GHz Wi-Fi、サーバーの稼働、TLS設定 |
 | ずっと判定不能 | 未校正なら正常 | 暗さ、画角、[校正](calibration.md) |
-| ログインできない | 正しいHTTPS URLとパスワード | PUBLIC_ORIGIN、プロキシ、Cookie |
+| ログインできない | 正しいHTTPS URLとパスワード | [ログインできない場合](../deploy/README.md#ログインできない場合) |
 | ntfyが来ない | スマホで正しいサーバー・トピックを購読 | ACL、トークン、サーバーログ |
 | 充電後も撮影がない | 本体を戻し次の撮影時刻を確認 | RTC・Wi-Fi・書き込み設定 |
 | 画像が古い | 最終撮影時刻と通信状態 | 2回未着通知、カメラの電源 |
@@ -78,8 +78,8 @@ flowchart LR
 A1での確認コマンド（deploy/ 内）：
 
 ```bash
-docker compose -p mailbox-monitor ps
-docker compose -p mailbox-monitor logs --tail=100 mailbox
+sudo docker compose -p mailbox-monitor ps
+sudo docker compose -p mailbox-monitor logs --tail=100 mailbox
 ```
 
 ログや設定を公開Issueへ貼るときは秘密情報を除く。データを消す操作は不要。停止・復旧・更新は[サーバー手順](../deploy/README.md)を参照。
