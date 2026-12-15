@@ -12,7 +12,8 @@ def notifier(url, token, dashboard):
     opener = urllib.request.build_opener(NoRedirect)
     messages = {"arrival":"郵便物を検知しました","addition":"追加投函の可能性があります",
                 "unknown":"郵便物を判定できません","offline":"定期撮影が2回連続で未着です",
-                "recovered":"通信が復帰しました","low_battery":"電池残量が低下しました"}
+                "recovered":"通信が復帰しました","low_battery":"電池残量が低下しました",
+                "test":"試験通知（監視イベントではありません）"}
     def send(item):
         message=messages.get(item["event"],item["event"])
         request = urllib.request.Request(url, data=(message + "\n" + item["slot"]).encode("utf-8"),
