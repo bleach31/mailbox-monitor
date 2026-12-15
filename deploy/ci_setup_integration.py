@@ -26,8 +26,8 @@ SITE = "/etc/nginx/sites-enabled/mailbox-ci"
 AVAILABLE = "/etc/nginx/sites-available/mailbox-ci"
 VIEWER = "ci-viewer"
 PASSWORD = "ci-only-viewer-password-12345678"
-READER = "ci-reader"
-READER_PASSWORD = "ci-only-reader-password"
+READER = VIEWER
+READER_PASSWORD = PASSWORD
 DEVICE = "d" * 32
 LEGACY = """location = /mailbox { return 301 /mailbox/; }
 location = /mailbox/login {
@@ -103,9 +103,6 @@ def run_setup(*, existing=False, notifications=True, managed=False, expect_stop=
         passwords.extend([PASSWORD,PASSWORD])
     if not managed:
         answers.append("y" if notifications else "n")
-        if notifications:
-            answers.append(READER)
-            passwords.extend([READER_PASSWORD,READER_PASSWORD])
     answers.append("y")
     with patch("builtins.input",side_effect=answers), patch.object(setup.getpass,"getpass",side_effect=passwords):
         try:
@@ -280,7 +277,14 @@ def main():
         notify_tests(env())
         saved=env()
         nginx=files()
+        if scenario=="migration":
+            raw,values=setup.read_env(setup.DEPLOY/".env")
+            setup.provision_ntfy(ORIGIN,raw,values,"legacy-reader","ci-only-old-reader-password")
         run_setup(existing=True,managed=True)
+        if scenario=="migration":
+            old_auth="Basic "+base64.b64encode(b"legacy-reader:ci-only-old-reader-password").decode()
+            assert request("/mailbox-events/json?poll=1",headers={"Authorization":old_auth})[0] in (401,403)
+            assert (setup.DEPLOY/"ntfy"/".env.setup-managed").read_text().strip()==VIEWER
         assert env()==saved and files()==nginx
         assert image(cookie,key)==original_image
         existing_ok()
