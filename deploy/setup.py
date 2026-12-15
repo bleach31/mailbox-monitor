@@ -174,6 +174,10 @@ def plan_proxy(files, host, local_ntfy):
     path, (a,b) = matches[0]
     full = files[path]
     body = full[a:b]
+    # A server block is shared by every server_name, even wildcard/regex names.
+    names = [n for w, *_ in blocks(body) if w[0]=="server_name" for n in w[1:]]
+    if names != [host]:
+        raise Stop("複数ホスト名を持つHTTPS serverは自動変更しません。手動設定を使用してください。")
     edits = []
     changes = {}
     includes = set()
@@ -189,6 +193,11 @@ def plan_proxy(files, host, local_ntfy):
             continue
         if child is None or len(w) not in (2,3) or (len(w)==3 and w[1] not in ("=", "^~")):
             raise Stop("正規表現・名前付きlocation等は手動確認が必要")
+        # Nested locations and includes can hide existing routes or apply
+        # inherited directives; refuse rather than attempt to flatten them.
+        if any(n[0] in ("location", "include") or nested is not None
+               for n, _, _, nested in blocks(body[child[0]:child[1]])):
+            raise Stop("入れ子のlocation・include・ブロックは手動確認が必要です")
         loc = w[-1]
         if loc == "/" and len(w) == 2:
             root = (start, end, body[child[0]:child[1]])
@@ -461,6 +470,11 @@ def main():
     print("閲覧ユーザー:",user)
     if local_ntfy:
         print("ntfyアプリ: サーバー",origin,"トピック mailbox-events、ユーザー",reader)
+    if keep or local_ntfy:
+        print("スマホでntfyを購読した後、次のコマンドで実際のMailboxコンテナから試験通知を1回送ってください。")
+        print("cd",DEPLOY)
+        print("sudo docker compose -p mailbox-monitor exec -T mailbox python -m mailbox_monitor.test_notification")
+        print("スマホで受信するまでは通知の導入完了ではありません。")
     print("カメラ送信先:",origin+"/mailbox/api/v1/captures")
     print("デバイストークンは deploy/.env の DEVICE_TOKEN（秘密情報）")
     print("監視開始・実画像の運用はカメラ受信・ログイン/ログアウト確認後に行ってください。")

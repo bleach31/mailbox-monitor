@@ -54,7 +54,11 @@ def test_authenticated_ingestion(tmp_path):
     assert client.get(path).status_code == 401
     login = client.post("/mailbox/login", data={"user":"viewer","password":"v"*32},headers={"Origin":"https://testserver"})
     assert login.status_code == 303
-    assert client.get("/mailbox/").status_code == 200
+    dashboard = client.get("/mailbox/")
+    assert dashboard.status_code == 200
+    assert "自動判定は未校正" in dashboard.text and "判定不能" in dashboard.text
+    assert "detector_not_calibrated" not in dashboard.text
+    assert "2026/12/15 08:00" in dashboard.text and "2026/12/15 10:00" in dashboard.text
     assert client.get(path).headers["content-type"] == "image/jpeg"
     assert s.snapshot()[0]["occupancy"] == "UNKNOWN"
 
@@ -160,8 +164,25 @@ def test_credential_rotation_and_dashboard(tmp_path):
     response = client.get("/mailbox/")
     assert response.status_code == 200
     assert "08:00" in response.text and "21:00" in response.text and "未着" in response.text
+    assert "まだ写真が届いていません" in response.text
     assert client.get("/mailbox/?page=0").status_code == 400
     assert client.get("/mailbox/?page=2").status_code == 200
+
+
+def test_dashboard_reasons_and_overnight_time(tmp_path):
+    from mailbox_monitor.dashboard import render_dashboard
+
+    store = Store(tmp_path / "db", dt(8))
+    def render(now):
+        return render_dashboard(*store.dashboard(now, 1), now, 1)
+
+    store.ingest(dt(20), dt(20), "a", b"x", None, None, "UNKNOWN", "too_dark")
+    assert "暗すぎる" in render(dt(20))
+    store.ingest(dt(21), dt(21), "b", b"y", None, None, "UNKNOWN", "<legacy>")
+    night = render(dt(21))
+    assert "2026/12/16 08:00" in night
+    assert "&lt;legacy&gt;" in night and "<legacy>" not in night
+    assert "保存期間は30日" in render(dt(21) + timedelta(days=31))
 
 
 def test_outbox_backoff_and_restart(tmp_path):
@@ -169,9 +190,10 @@ def test_outbox_backoff_and_restart(tmp_path):
     from mailbox_monitor.delivery import deliver_one
     path=tmp_path/"db"
     store=Store(path,dt(8))
-    store.monitor(dt(10,5))
-    first=store.pending()
-    store.ingest(dt(12),dt(12),"digest",b"x",None,None,"UNKNOWN","test")
+    # Two independent notification types: backoff must not block later events.
+    with store.tx() as db:
+        store.enqueue(db,"arrival",dt(8).isoformat())
+        store.enqueue(db,"low_battery",dt(10).isoformat())
     now=[dt(12)]
     def fail(item):
         raise OSError("offline")
@@ -180,7 +202,7 @@ def test_outbox_backoff_and_restart(tmp_path):
     store=Store(path)
     sent=[]
     assert deliver_one(store,lambda item: sent.append(item["event"]),lambda:now[0])
-    assert sent==["recovered"]
+    assert sent==["low_battery"]
     assert not deliver_one(store,lambda item:None,lambda:now[0])
     now[0]+=timedelta(seconds=60)
     with pytest.raises(OSError):
@@ -190,7 +212,69 @@ def test_outbox_backoff_and_restart(tmp_path):
     assert not deliver_one(store,lambda item:None,lambda:now[0])
     now[0]+=timedelta(seconds=1)
     assert deliver_one(store,lambda item:sent.append(item["event"]),lambda:now[0])
+    assert sent==["low_battery","arrival"]
+    assert store.pending() is None
+
+
+def test_recovery_cancels_deferred_offline_across_restart(tmp_path):
+    import pytest
+    from mailbox_monitor.delivery import deliver_one
+    path=tmp_path/"db"
+    store=Store(path,dt(8))
+    store.monitor(dt(10,5))
+    def fail(item):
+        assert item["event"]=="offline"
+        raise OSError("network down")
+    with pytest.raises(OSError):
+        deliver_one(store,fail,lambda:dt(10,5))
+    store.ingest(dt(12),dt(12),"digest",b"x",None,None,"UNKNOWN","test")
+    store=Store(path)
+    sent=[]
+    assert deliver_one(store,lambda item:sent.append(item["event"]),lambda:dt(12))
+    assert not deliver_one(store,lambda item:sent.append(item["event"]),lambda:dt(12,5))
+    assert sent==["recovered"]
+    with store.tx() as db:
+        old=db.execute("SELECT sent,cancelled,attempts FROM outbox WHERE event='offline'").fetchone()
+        assert tuple(old)==(0,1,1)
+    # A new outage must still notify normally.
+    store.monitor(dt(16,5))
+    assert deliver_one(store,lambda item:sent.append(item["event"]),lambda:dt(16,5))
     assert sent==["recovered","offline"]
+
+
+def test_existing_outbox_migration_cancels_only_old_outage(tmp_path):
+    path=tmp_path/"db"
+    store=Store(path,dt(8))
+    with store.tx() as db:
+        store.enqueue(db,"offline",dt(10).isoformat())
+        store.enqueue(db,"recovered",dt(12).isoformat())
+        store.enqueue(db,"offline",dt(16).isoformat())
+        # Emulate the pre-fix schema, with both outages unsent.
+        db.execute("ALTER TABLE outbox DROP COLUMN cancelled")
+        db.execute("PRAGMA user_version=1")
+    store=Store(path)
+    assert store.pending()["event"]=="recovered"
+    store.mark_sent(store.pending()["id"])
+    assert store.pending()["slot"]==dt(16).isoformat()
+    with store.tx() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0]==2
+    with store.tx() as db:
+        rows=db.execute("SELECT cancelled FROM outbox WHERE event='offline' ORDER BY id").fetchall()
+        assert [r[0] for r in rows]==[1,0]
+
+
+def test_recovery_during_failed_send_does_not_requeue(tmp_path):
+    import pytest
+    from mailbox_monitor.delivery import deliver_one
+    store=Store(tmp_path/"db",dt(8))
+    store.monitor(dt(10,5))
+    def fail(item):
+        store.ingest(dt(12),dt(12),"digest",b"x",None,None,"UNKNOWN","test")
+        raise OSError("network down")
+    with pytest.raises(OSError):
+        deliver_one(store,fail,lambda:dt(12))
+    assert store.pending()["event"]=="recovered"
+    store.mark_sent(store.pending()["id"])
     assert store.pending() is None
 
 

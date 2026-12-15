@@ -88,6 +88,19 @@ location /mailbox/ { client_max_body_size 512k; proxy_pass http://127.0.0.1:1808
     def test_ambiguous_host(self):
         with self.assertRaises(setup.Stop):
             setup.plan_proxy({SITE:BASE,SITE+"2":BASE},HOST,False)
+    def test_shared_server_names_refused(self):
+        for extra in ("other.example.invalid", "*.example.invalid", "~^alias"):
+            for local_ntfy in (False,True):
+                with self.subTest(extra=extra,ntfy=local_ntfy), self.assertRaises(setup.Stop):
+                    site=BASE.replace("server_name mailbox.example.invalid;", "server_name mailbox.example.invalid "+extra+";")
+                    setup.plan_proxy({SITE:site},HOST,local_ntfy)
+    def test_nested_routes_refused(self):
+        for nested in ("location /mailbox/ { return 200; }",
+                       "include /etc/nginx/unknown.conf;"):
+            site=BASE.replace("location / { return 404; }","location / { "+nested+" return 404; }")
+            for local_ntfy in (False,True):
+                with self.subTest(nested=nested,ntfy=local_ntfy), self.assertRaises(setup.Stop):
+                    setup.plan_proxy({SITE:site},HOST,local_ntfy)
     def test_unknown_include_not_overwritten(self):
         site=BASE.replace("location / { return 404; }","include "+setup.MAIL+"; location / { return 404; }")
         with self.assertRaises(setup.Stop):

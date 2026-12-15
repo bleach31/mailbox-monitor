@@ -6,6 +6,7 @@ are real. Never run this script on a workstation or production server.
 import base64
 from datetime import datetime, timedelta, timezone
 import importlib.util
+import json
 from pathlib import Path
 import os
 import subprocess
@@ -148,6 +149,30 @@ def notify_tests(values):
     code,_,body=request(topic+"/json?poll=1&since=all",headers=sub)
     assert code==200 and b"publisher" in body
 
+def real_container_notification(values):
+    # The fixture's DNS/CA exists only on the runner. Explicitly make that
+    # synthetic hostname and trusted CA reachable inside the real app container.
+    cid=setup.compose("ps","-q","mailbox",capture=True).strip()
+    info=json.loads(setup.run("sudo","docker","inspect",cid,capture=True))[0]
+    gateway=next(iter(info["NetworkSettings"]["Networks"].values()))["Gateway"]
+    # Docker mounts /etc/hosts read-only for a read_only container. In the
+    # disposable runner only, add the fixture hostname to Docker's host-side
+    # file; keep the application non-root and its filesystem read-only.
+    hosts_path=info["HostsPath"]
+    assert hosts_path.startswith("/") and hosts_path.endswith("/hosts")
+    setup.run("sudo","tee","-a",hosts_path,capture=True,data=f"\n{gateway} {HOST}\n")
+    setup.compose("exec","-T","mailbox","python","-c",
+                  "import socket,sys; assert socket.gethostbyname(sys.argv[1])==sys.argv[2]",HOST,gateway)
+    cert=setup.run("sudo","cat","/etc/nginx/mailbox-ci.crt",capture=True)
+    setup.compose("exec","-T","mailbox","sh","-c","cat > /tmp/mailbox-ci-ca.pem",data=cert)
+    setup.compose("exec","-T","-e","SSL_CERT_FILE=/tmp/mailbox-ci-ca.pem",
+                  "mailbox","python","-m","mailbox_monitor.test_notification")
+    sub={"Authorization":"Basic "+base64.b64encode((READER+":"+READER_PASSWORD).encode()).decode()}
+    code,_,body=request("/mailbox-events/json?poll=1&since=all",headers=sub)
+    messages=[json.loads(line) for line in body.splitlines() if line]
+    assert code==200 and any("試験通知" in m.get("message","") and m.get("click")==ORIGIN+"/mailbox/" for m in messages)
+
+
 def env():
     return setup.read_env(setup.DEPLOY/".env")[1]
 
@@ -261,6 +286,7 @@ def main():
         existing_ok()
         notify_tests(env())
         auth_tests()
+        real_container_notification(env())
         print("PASS:",scenario,"fresh/migration, rerun, existing service, image, TLS, auth, notification ACL, conflicts and rollback")
     finally:
         dummy.terminate()
