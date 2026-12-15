@@ -71,7 +71,9 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        # no-referrer can make a native browser POST send Origin: null.
+        # same-origin preserves same-origin form POSTs without cross-origin referrers.
+        response.headers["Referrer-Policy"] = "same-origin"
         response.headers["Content-Security-Policy"] = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         return response
 
