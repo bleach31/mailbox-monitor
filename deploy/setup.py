@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Interactive Ubuntu/Debian setup. Conservative Nginx integration, no data deletion."""
 import base64
-import difflib
 import getpass
 import json
 import os
@@ -48,7 +47,7 @@ def password(label, old=None, minimum=24):
         if len(p) >= minimum and len(p.encode()) <= 72 and not any(c in p for c in "\r\n\0'\\"):
             if p == getpass.getpass("確認: "):
                 return p
-        print("条件不一致。改行・一重引用符・バックスラッシュ不可、最大72 UTF-8 bytes。")
+        print("入力が一致しないか、使用できない文字が含まれています。改行・一重引用符・バックスラッシュは使えません（最大72バイト）。")
 
 def read_env(path):
     if path.is_symlink():
@@ -247,7 +246,7 @@ def install_nginx(changes, expected, verify=lambda: None):
     for i,(p,raw) in enumerate(snapshots.items()):
         if raw is not None:
             run("sudo","cp","-L","--preserve=mode,ownership,timestamps",p,f"{backup}/{i}")
-    print("Nginxバックアップ:",backup)
+    print("Webサーバーの設定を反映します。")
     applied=[]
     def put(p, s):
         # Resolve sites-enabled symlinks without replacing the symlink itself.
@@ -267,7 +266,7 @@ def install_nginx(changes, expected, verify=lambda: None):
         run("sudo","systemctl","reload","nginx")
         verify()
     except BaseException:
-        print("Nginx変更を復元します。バックアップ:",backup)
+        print("Webサーバーの設定を元に戻します。")
         for i,p in reversed(list(enumerate(snapshots))):
             if p not in applied:
                 continue
@@ -325,15 +324,25 @@ def wait_http(url, code):
         time.sleep(1)
     raise Stop("起動確認に失敗: "+url)
 
+def check_ntfy_data(directory):
+    marker=directory/".env.setup-managed"
+    data=directory/"data"
+    if marker.is_symlink() or data.is_symlink():
+        raise Stop("ntfyの設定フォルダーがリンクになっています。")
+    if data.exists() and not data.is_dir():
+        raise Stop("ntfyのデータ保存先がフォルダーではありません。")
+    if data.exists() and not marker.exists():
+        entries=run("sudo","find",str(data),"-mindepth","1","-maxdepth","1","-print","-quit",capture=True)
+        if entries.strip():
+            raise Stop("以前のntfyデータが残っています。既存データは変更していません。sudo ls -la deploy/ntfy/data で確認してください。")
+
 def provision_ntfy(origin, raw, old, reader, reader_password):
     directory=DEPLOY/"ntfy"
     file=directory/".env"
     nraw,nold=read_env(file)
     marker=directory/".env.setup-managed"
-    if marker.is_symlink():
-        raise Stop("不正なセットアップ状態ファイル")
-    if (directory/"data").exists() and not marker.exists():
-        raise Stop("既存ntfyデータがあります。既存通知先を再利用するか、手動設定してください。")
+    check_ntfy_data(directory)
+    fresh = not marker.exists()
     if marker.exists() and nold.get("NTFY_BASE_URL",origin)!=origin:
         raise Stop("既存ntfyのホスト名変更は手動で行ってください。")
     if not marker.exists():
@@ -341,7 +350,7 @@ def provision_ntfy(origin, raw, old, reader, reader_password):
     elif marker.read_text().strip()!=reader:
         raise Stop("既存の購読ユーザー名を指定してください")
     save_env(file,nraw,{"NTFY_BASE_URL":origin,"NTFY_UID":"10001","NTFY_GID":"10001"})
-    if not (directory/"data").exists():
+    if fresh or not (directory/"data").exists():
         run("sudo","install","-d","-m","0700","-o","10001","-g","10001",str(directory/"data"))
     compose("up","-d",ntfy=True)
     wait_http("http://127.0.0.1:18081/v1/health",200)
@@ -396,7 +405,7 @@ def main():
     print("HTTPSホスト候補:",", ".join(candidates))
     host=ask("公開ホスト名",old.get("PUBLIC_ORIGIN","").removeprefix("https://") or (candidates[0] if len(candidates)==1 else ""))
     if not HOST_RE.fullmatch(host) or host not in candidates:
-        raise Stop("既存の明示的なHTTPSホスト名を指定してください")
+        raise Stop("表示されたHTTPSホスト名から選んでください。")
     origin="https://"+host
     user=ask("閲覧ユーザー名",old.get("VIEWER_USER","viewer"))
     if not re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}",user):
@@ -414,28 +423,29 @@ def main():
         if old.get("NTFY_URL")!=origin+"/mailbox-events":
             raise Stop("管理済みntfyのホスト変更は手動で行ってください")
         local_ntfy=True
-        print("既存の管理済み通知設定を維持します。")
+        print("既存の通知設定を使います。")
     elif keep:
-        print("既存の通知設定は維持します。変更は手動手順を使用してください。")
-    elif yes("このホストで通知をセットアップする"):
+        print("既存の通知設定を使います。")
+    elif yes("スマホへの通知も設定しますか？"):
         local_ntfy=True
         reader=ask("ntfy購読ユーザー名",managed.read_text().strip() if managed.exists() else "mailbox-reader")
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}",reader) or reader=="mailbox-publisher":
             raise Stop("購読ユーザー名が不正")
         reader_password=password("ntfy購読パスワード",minimum=12)
-    print("同一オリジン上の既存Webサービスはブラウザーで隔離されません。")
-    if not yes("共用サービスの信頼条件を確認し、試験導入する"):
-        raise Stop("設定を変更していません")
     changes=plan_proxy(files,host,local_ntfy)
     check_port(18080,"mailbox-monitor","mailbox",DEPLOY)
     if local_ntfy:
         check_port(18081,"mailbox-ntfy","ntfy",DEPLOY/"ntfy")
-    for p,s in changes.items():
-        print("変更対象:",p)
-        # Diff may contain unrelated secrets. Display locally only.
-        print("".join(difflib.unified_diff(files.get(p,"").splitlines(True),s.splitlines(True),fromfile=p,tofile=p+" (new)",n=1)))
-    print("WebUI:",origin+"/mailbox/")
-    if not yes("上記の差分でセットアップを実行する"):
+        if not keep:
+            check_ntfy_data(DEPLOY/"ntfy")
+    print("\n設定内容:")
+    print("  Web画面:",origin+"/mailbox/")
+    print("  通知:", "このホストで有効" if local_ntfy else "既存設定を使用" if keep else "なし")
+    print("  Nginx:", "郵便受け"+("・通知" if local_ntfy else "")+"の設定を更新" if changes else "変更なし")
+    if local_ntfy and NTFY in changes:
+        print("  未使用のトップページを通知用に使います。")
+    print("既存のWebサービスの経路は維持します。同じホスト名を使うサービスはすべて信頼できるものにしてください。")
+    if not yes("この内容でセットアップしますか？"):
         raise Stop("設定を変更していません")
     save_env(DEPLOY/".env",raw,{"PUBLIC_ORIGIN":origin,"VIEWER_USER":user,"VIEWER_PASSWORD":pw,"DEVICE_TOKEN":device,"DASHBOARD_URL":None})
     if local_ntfy and not keep:
