@@ -71,7 +71,9 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        # no-referrer can make a native browser POST send Origin: null.
+        # same-origin preserves same-origin form POSTs without cross-origin referrers.
+        response.headers["Referrer-Policy"] = "same-origin"
         response.headers["Content-Security-Policy"] = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         return response
 
@@ -183,10 +185,11 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
 def from_env():
     clock = lambda: datetime.now(timezone.utc)
     token, password = os.environ["DEVICE_TOKEN"], os.environ["VIEWER_PASSWORD"]
+    public_origin = validate_origin(os.environ["PUBLIC_ORIGIN"])
     url = os.environ.get("NTFY_URL")
-    send = notifier(url, os.environ["NTFY_TOKEN"], os.environ["DASHBOARD_URL"]) if url else None
+    send = notifier(url, os.environ["NTFY_TOKEN"], public_origin + PREFIX + "/") if url else None
     path = Path(os.environ.get("DB_PATH", "/data/mailbox.sqlite"))
     activation = os.environ.get("MONITOR_START_SLOT")
     start = parse_slot(activation) if activation else None
     return create_app(Store(path, start, load_curve(os.environ.get("BATTERY_CURVE"))), token, password, os.environ.get("VIEWER_USER", "viewer"), clock, send,
-                      public_origin=os.environ["PUBLIC_ORIGIN"], detector=load_detector(os.environ.get("CALIBRATION_DIR")))
+                      public_origin=public_origin, detector=load_detector(os.environ.get("CALIBRATION_DIR")))

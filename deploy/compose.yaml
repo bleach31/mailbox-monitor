@@ -1,3 +1,4 @@
+name: mailbox-monitor
 services:
   mailbox:
     build:

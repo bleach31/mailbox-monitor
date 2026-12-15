@@ -120,7 +120,9 @@ def test_sessions_csrf_expiry_revocation(tmp_path):
                         base_url="https://testserver", follow_redirects=False)
     data = {"user":"viewer","password":"v"*32}
     origin = {"Origin":"https://testserver"}
+    assert client.get("/mailbox/login").headers["Referrer-Policy"] == "same-origin"
     assert client.post("/mailbox/login",data=data).status_code == 403
+    assert client.post("/mailbox/login",data=data,headers={"Origin":"null"}).status_code == 403
     assert client.post("/mailbox/login",data=data,headers={"Origin":"https://evil.invalid"}).status_code == 403
     assert client.post("/mailbox/login",data={**data,"password":"wrong"},headers=origin).status_code == 401
     response = client.post("/mailbox/login",data=data,headers=origin)
@@ -129,7 +131,10 @@ def test_sessions_csrf_expiry_revocation(tmp_path):
     assert all(x in cookie for x in ("secure","httponly","samesite=strict","path=/mailbox/"))
     old = client.cookies[COOKIE]
     assert client.get("/mailbox/").status_code == 200
+    assert client.get("/mailbox/").headers["Referrer-Policy"] == "same-origin"
     assert client.post("/mailbox/logout").status_code == 403
+    assert client.post("/mailbox/logout",headers={"Origin":"null"}).status_code == 403
+    assert client.post("/mailbox/logout",headers={"Origin":"https://evil.invalid"}).status_code == 403
     assert client.get("/mailbox/").status_code == 200
     assert client.post("/mailbox/logout",headers=origin).status_code == 303
     client.cookies.set(COOKIE,old,path="/mailbox/",domain="testserver.local")
@@ -187,3 +192,26 @@ def test_outbox_backoff_and_restart(tmp_path):
     assert deliver_one(store,lambda item:sent.append(item["event"]),lambda:now[0])
     assert sent==["recovered","offline"]
     assert store.pending() is None
+
+
+def test_notification_dashboard_url_derived_from_public_origin(tmp_path, monkeypatch):
+    from mailbox_monitor import main
+    monkeypatch.setenv("DEVICE_TOKEN", "d" * 32)
+    monkeypatch.setenv("VIEWER_PASSWORD", "v" * 32)
+    monkeypatch.setenv("PUBLIC_ORIGIN", "https://mailbox.example.invalid")
+    monkeypatch.setenv("NTFY_URL", "https://ntfy.example.invalid/mailbox-events")
+    monkeypatch.setenv("NTFY_TOKEN", "test-token")
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "db"))
+    for name in ("DASHBOARD_URL", "MONITOR_START_SLOT", "CALIBRATION_DIR", "BATTERY_CURVE"):
+        monkeypatch.delenv(name, raising=False)
+    calls = []
+    def fake_notifier(url, token, dashboard):
+        calls.append((url, token, dashboard))
+        return None
+    monkeypatch.setattr(main, "notifier", fake_notifier)
+    main.from_env()
+    assert calls == [("https://ntfy.example.invalid/mailbox-events", "test-token",
+                      "https://mailbox.example.invalid/mailbox/")]
+    monkeypatch.setenv("DASHBOARD_URL", "https://obsolete.example.invalid/")
+    main.from_env()
+    assert calls[1] == calls[0]

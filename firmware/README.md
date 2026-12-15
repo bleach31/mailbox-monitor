@@ -9,7 +9,7 @@
 GitとPython 3を準備し、PowerShellで実行する。VS CodeのPlatformIO拡張を使ってもよい。
 
 ```powershell
-git clone -b feat/initial-poc https://github.com/bleach31/mailbox-monitor.git
+git clone https://github.com/bleach31/mailbox-monitor.git
 cd mailbox-monitor
 py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install platformio==6.1.18
