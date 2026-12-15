@@ -2,13 +2,13 @@
 
 郵便受けを開けに行かなくても、スマホで中の写真を確認できるシステム。
 
-> **現在はPoC（試作）段階。** サーバーの自動テストは通過済みだが、実機・実際の公開環境は未検証。[PR #1](https://github.com/bleach31/mailbox-monitor/pull/1) の最新CIを確認してから書き込むこと。
+> **現在はPoC（試作）段階。** サーバーの自動テストは通過済みだが、実機と各公開環境の受入確認は必要。[CI](https://github.com/bleach31/mailbox-monitor/actions)で使用するコミットの結果を確認してから書き込むこと。
 
 ## 何ができる？
 
 ```mermaid
 flowchart LR
-  M["郵便受け<br/>Timer Camera F"] -->|"Wi-Fi / HTTPS<br/>写真を送信"| S["Oracle A1<br/>保存・判定"]
+  M["郵便受け<br/>Timer Camera F"] -->|"Wi-Fi / HTTPS<br/>写真を送信"| S["Linuxサーバー<br/>保存・判定"]
   S --> W["スマホ<br/>写真・撮影履歴"]
   S --> N["ntfy<br/>投函・異常通知"]
 ```
@@ -32,7 +32,7 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-  A["1. Oracle A1でサーバー起動"] --> B["2. HTTPS・ログイン確認"]
+  A["1. Linuxサーバー起動"] --> B["2. HTTPS・ログイン確認"]
   B --> C["3. Timer Camera Fを書き込み"]
   C --> D["4. 写真が届くことを確認"]
   D --> E["5. ホルダーを印刷・設置"]
