@@ -21,3 +21,5 @@ No production deployment, no physical device flash.
 
 ## Review round 2
 - Viewer session implementation replaces Basic auth. Authenticated image access, credential-role separation, logout, expiry, CSRF Origin check and cookie flags covered by tests. Password rotation/session revocation and proxy throttling remain deployment gates.
+
+- Presentation and ntfy adapter separated from HTTP composition root; dashboard displays today's 8 slots, latest capture, reason, telemetry and paginated 30-day history. Credential rotation invalidates existing cookies.

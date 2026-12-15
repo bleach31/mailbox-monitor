@@ -1,22 +1,22 @@
 """HTTP presentation and composition root."""
 import asyncio
-import html
 import logging
 import os
-import urllib.request
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import quote, urlsplit, parse_qs
+from urllib.parse import parse_qs
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 from .application import CaptureService
 from .auth import COOKIE, SESSION_TTL, ViewerSessions, same, validate_origin
-from .domain import next_slot, slot_key, parse_slot
+from .domain import parse_slot
 from .imaging import MAX_BYTES, detect, validate_jpeg
 from .storage import Store
+from .ntfy import notifier
+from .dashboard import render_dashboard, render_login
 
 log = logging.getLogger(__name__)
 PREFIX = "/mailbox"
@@ -79,12 +79,7 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
 
     @app.get(PREFIX + "/login")
     async def login_page():
-        return HTMLResponse("""<!doctype html><html lang="ja"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Mailbox Login</title>
-<h1>Mailbox Monitor</h1><form action="/mailbox/login" method="post">
-<label>ユーザー名 <input name="user" autocomplete="username" required></label><br>
-<label>パスワード <input name="password" type="password" autocomplete="current-password" required></label><br>
-<button type="submit">ログイン</button></form></html>""")
+        return HTMLResponse(render_login())
 
     @app.post(PREFIX + "/login")
     async def login(request: Request):
@@ -158,19 +153,15 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
     async def dashboard(request: Request):
         if not await run_in_threadpool(sessions.valid, request.cookies.get(COOKIE)):
             return RedirectResponse(PREFIX + "/login", status_code=303)
-        state, rows = await run_in_threadpool(store.snapshot)
-        e = lambda value: html.escape(str(value if value is not None else "—"))
-        latest = rows[0] if rows else None
-        image = f'<img alt="Latest capture" src="{PREFIX}/images/{quote(latest["slot"], safe="")}">' if latest and latest["has_image"] else "<p>No image</p>"
-        history = "".join(f'<li>{e(r["slot"])} — {e(r["occupancy"])} ' +
-            (f'<a href="{PREFIX}/images/{quote(r["slot"], safe="")}">image</a>' if r["has_image"] else "") + "</li>" for r in rows)
-        return HTMLResponse(f"""<!doctype html><html lang="ja"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Mailbox Monitor</title>
-<style>body{{font:16px system-ui;max-width:720px;margin:2rem auto;padding:0 1rem}}img{{max-width:100%;height:auto}}li{{margin:.5rem 0}}</style>
-<h1>Mailbox Monitor</h1><form action="/mailbox/logout" method="post"><button>ログアウト</button></form><p>状態: {e(state['occupancy'])} / 通信: {e(state['health'])}</p>
-<p>最終正常判定: {e(state['last_known'])} / 次回: {e(slot_key(next_slot(clock())))}</p>
-{image}<p>最終撮影: {e(latest['slot'] if latest else None)} / 電圧 mV: {e(latest['battery'] if latest else None)} / RSSI: {e(latest['rssi'] if latest else None)}</p>
-<h2>撮影履歴</h2><ul>{history}</ul></html>""")
+        try:
+            page = int(request.query_params.get("page", "1"))
+            if not 1 <= page <= 100:
+                raise ValueError
+        except ValueError:
+            raise HTTPException(400, "invalid page")
+        now = clock()
+        state, latest, today, rows, more = await run_in_threadpool(store.dashboard, now, page)
+        return HTMLResponse(render_dashboard(state, latest, today, rows, more, now, page))
 
     @app.get(PREFIX + "/images/{key}")
     async def get_image(request: Request, key: str):
@@ -180,23 +171,6 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
             raise HTTPException(404, "not found")
         return Response(data, media_type="image/jpeg")
     return app
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-def notifier(url, token, dashboard):
-    if urlsplit(url).scheme != "https" or not token or urlsplit(dashboard).scheme != "https":
-        raise ValueError("HTTPS ntfy and dashboard URLs and token required")
-    opener = urllib.request.build_opener(NoRedirect)
-    def send(item):
-        request = urllib.request.Request(url, data=(item["event"] + " " + item["slot"]).encode(),
-            headers={"Authorization": "Bearer " + token, "Title": "Mailbox Monitor", "Click": dashboard},
-            method="POST")
-        with opener.open(request, timeout=10) as response:
-            if not 200 <= response.status < 300:
-                raise RuntimeError("notification failed")
-    return send
 
 def from_env():
     clock = lambda: datetime.now(timezone.utc)

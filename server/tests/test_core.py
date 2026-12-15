@@ -138,3 +138,22 @@ def test_sessions_csrf_expiry_revocation(tmp_path):
     client.post("/mailbox/login",data=data,headers=origin)
     now[0] += timedelta(hours=12)
     assert client.get("/mailbox/").status_code == 303
+
+
+def test_credential_rotation_and_dashboard(tmp_path):
+    from mailbox_monitor.auth import ViewerSessions
+    s = Store(tmp_path/"db",dt(8))
+    first = ViewerSessions(s,"viewer","v"*32,lambda:dt(8))
+    token = first.login("viewer","v"*32)
+    assert first.valid(token)
+    rotated = ViewerSessions(s,"viewer","w"*32,lambda:dt(8))
+    assert not rotated.valid(token)
+    client = TestClient(create_app(s,"d"*32,"w"*32,clock=lambda:dt(10,5)),
+                        base_url="https://testserver",follow_redirects=False)
+    assert client.post("/mailbox/login",data={"user":"viewer","password":"w"*32},
+                       headers={"Origin":"https://testserver"}).status_code == 303
+    response = client.get("/mailbox/")
+    assert response.status_code == 200
+    assert "08:00" in response.text and "21:00" in response.text and "未着" in response.text
+    assert client.get("/mailbox/?page=0").status_code == 400
+    assert client.get("/mailbox/?page=2").status_code == 200

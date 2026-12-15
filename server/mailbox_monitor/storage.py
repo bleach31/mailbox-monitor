@@ -2,7 +2,7 @@
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from .domain import health_at, slot_key, transition
+from .domain import JST, health_at, slot_key, transition
 
 class Store:
     def __init__(self, path, activated=None):
@@ -87,6 +87,24 @@ class Store:
             rows = [dict(r) for r in db.execute(
                 "SELECT slot,received,battery,rssi,occupancy,reason,jpeg IS NOT NULL AS has_image FROM capture ORDER BY slot DESC LIMIT 32")]
             return state, rows
+
+    def dashboard(self, now, page):
+        """Consistent snapshot; image history pagination independent of latest capture."""
+        fields = "slot,received,battery,rssi,occupancy,reason,jpeg IS NOT NULL AS has_image"
+        start = now.astimezone(JST).replace(hour=0,minute=0,second=0,microsecond=0)
+        end = start+timedelta(days=1)
+        with self.tx() as db:
+            state = dict(db.execute("SELECT * FROM state WHERE id=1").fetchone())
+            latest = db.execute(f"SELECT {fields} FROM capture ORDER BY slot DESC LIMIT 1").fetchone()
+            today = [dict(r) for r in db.execute(f"SELECT {fields} FROM capture WHERE slot>=? AND slot<? ORDER BY slot",
+                     (slot_key(start),slot_key(end)))]
+            rows = [dict(r) for r in db.execute(f"SELECT {fields} FROM capture WHERE slot>=? ORDER BY slot DESC LIMIT 33 OFFSET ?",
+                    (slot_key(now-timedelta(days=30)),(page-1)*32))]
+            cutoff = slot_key(now-timedelta(days=30))
+            latest = dict(latest) if latest else None
+            if latest and latest["slot"] < cutoff:
+                latest["has_image"] = 0
+            return state, latest, today, rows[:32], len(rows)>32
 
     def image(self, key, now):
         with self.tx() as db:

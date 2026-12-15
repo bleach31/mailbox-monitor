@@ -18,25 +18,27 @@ def validate_origin(value):
         raise ValueError("PUBLIC_ORIGIN must be an HTTPS origin without a path")
     return value
 
-def digest(token):
-    return hashlib.sha256(token.encode()).hexdigest()
+def digest(token, key):
+    return hmac.new(key, token.encode(), hashlib.sha256).hexdigest()
 
 class ViewerSessions:
     def __init__(self, store, user, password, clock):
         self.store, self.user, self.password, self.clock = store, user, password, clock
+        # Changing viewer credentials also invalidates previous session cookies.
+        self.key = hashlib.sha256((user + "\0" + password).encode()).digest()
 
     def login(self, user, password):
         if not (same(user, self.user) & same(password, self.password)):
             return None
         token = secrets.token_urlsafe(32)
         now = self.clock()
-        self.store.create_session(digest(token), now, now + SESSION_TTL)
+        self.store.create_session(digest(token, self.key), now, now + SESSION_TTL)
         return token
 
     def valid(self, token):
         return bool(token and len(token) == 43 and token.isascii() and
-                    self.store.session_valid(digest(token), self.clock()))
+                    self.store.session_valid(digest(token, self.key), self.clock()))
 
     def revoke(self, token):
         if token and len(token) == 43 and token.isascii():
-            self.store.revoke_session(digest(token))
+            self.store.revoke_session(digest(token, self.key))
