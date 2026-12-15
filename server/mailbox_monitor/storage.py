@@ -41,6 +41,14 @@ class Store:
                 db.execute("ALTER TABLE outbox ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
             if "next_attempt" not in columns:
                 db.execute("ALTER TABLE outbox ADD COLUMN next_attempt TEXT")
+            if "cancelled" not in columns:
+                db.execute("ALTER TABLE outbox ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0")
+            # Upgrade existing queues: a later recovery proves the earlier
+            # unsent outage is no longer current, even after a subsequent outage.
+            db.execute("""UPDATE outbox AS old SET cancelled=1
+                WHERE old.sent=0 AND old.cancelled=0 AND old.event='offline'
+                AND EXISTS (SELECT 1 FROM outbox AS later
+                    WHERE later.event='recovered' AND later.id>old.id AND later.slot>=old.slot)""")
             capture_columns = {r["name"] for r in db.execute("PRAGMA table_info(capture)")}
             if "detector_revision" not in capture_columns:
                 db.execute("ALTER TABLE capture ADD COLUMN detector_revision TEXT NOT NULL DEFAULT 'legacy'")
@@ -140,6 +148,8 @@ class Store:
                 if alert:
                     self.enqueue(db,"low_battery",key)
             if was_offline:
+                # Keep historical rows and uniqueness; do not claim they were sent.
+                db.execute("UPDATE outbox SET cancelled=1 WHERE event=\'offline\' AND sent=0 AND slot<=?", (key,))
                 self.enqueue(db, "recovered", key)
             db.execute("UPDATE state SET health='NORMAL' WHERE id=1")
         return "accepted"
@@ -194,21 +204,21 @@ class Store:
     def pending(self, now=None):
         with self.tx() as db:
             if now is None:
-                row = db.execute("SELECT * FROM outbox WHERE sent=0 ORDER BY id LIMIT 1").fetchone()
+                row = db.execute("SELECT * FROM outbox WHERE sent=0 AND cancelled=0 ORDER BY id LIMIT 1").fetchone()
             else:
                 row = db.execute(
-                    "SELECT * FROM outbox WHERE sent=0 AND (next_attempt IS NULL OR next_attempt<=?) ORDER BY id LIMIT 1",
+                    "SELECT * FROM outbox WHERE sent=0 AND cancelled=0 AND (next_attempt IS NULL OR next_attempt<=?) ORDER BY id LIMIT 1",
                     (slot_key(now),)).fetchone()
             return dict(row) if row else None
 
     def defer(self, item_id, now):
         with self.tx() as db:
-            row = db.execute("SELECT attempts FROM outbox WHERE id=? AND sent=0", (item_id,)).fetchone()
+            row = db.execute("SELECT attempts FROM outbox WHERE id=? AND sent=0 AND cancelled=0", (item_id,)).fetchone()
             if row is None:
                 return
             attempts = row["attempts"] + 1
             seconds = min(3600, 60 * (2 ** min(attempts-1, 6)))
-            db.execute("UPDATE outbox SET attempts=?,next_attempt=? WHERE id=? AND sent=0",
+            db.execute("UPDATE outbox SET attempts=?,next_attempt=? WHERE id=? AND sent=0 AND cancelled=0",
                        (attempts,slot_key(now+timedelta(seconds=seconds)),item_id))
 
     def mark_sent(self, item_id):
