@@ -1,4 +1,120 @@
-# サーバー導入手順（ステージング用）
+# Oracle A1 サーバー導入・運用手順
+
+[初回導入ガイド](../docs/getting-started.md)
+
+## 1. サーバーを起動する
+
+**実行場所：A1のSSH端末。** Docker Engine / Compose v2とGitが導入済みであること。インストール方法はOSに合わせる。
+
+```bash
+uname -m
+docker version
+docker compose version
+git clone -b feat/initial-poc https://github.com/bleach31/mailbox-monitor.git
+cd mailbox-monitor
+git rev-parse --short HEAD
+cd deploy
+```
+
+A1なら通常 aarch64。既存のサービスとポートが競合しないことを確認する。
+
+```bash
+sudo ss -ltnp | grep -E ':(18080|18081)\b' || true
+umask 077
+cp -n .env.example .env
+chmod 600 .env
+openssl rand -hex 32
+openssl rand -hex 32
+nano .env
+```
+
+2つの乱数をそれぞれ別の認証情報として使用する。秘密情報を履歴・Git・Issueに貼らない。
+
+| .envの項目 | 入力内容 |
+|---|---|
+| DEVICE_TOKEN | 1つ目の乱数。カメラと共有 |
+| VIEWER_PASSWORD | 2つ目の乱数。閲覧用 |
+| VIEWER_USER | viewer または任意のユーザー名 |
+| PUBLIC_ORIGIN | 実際のHTTPSオリジン（末尾に /mailbox/ を付けない） |
+| MONITOR_START_SLOT | 最初はコメントのまま |
+| NTFY_URL / NTFY_TOKEN / DASHBOARD_URL | 最初はコメントのまま |
+| CALIBRATION_DIR / BATTERY_CURVE | 最初はコメントのまま |
+
+```bash
+docker compose -p mailbox-monitor up -d --build
+docker compose -p mailbox-monitor ps
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/mailbox/login
+```
+
+**成功条件：** コンテナが稼働中でHTTP 200が返る。この時点では外部公開されず、HTTPSログインは次の手順で確認する。
+
+## 2. HTTPSでアクセスする
+
+```mermaid
+flowchart LR
+    C["スマホ・カメラ"] -->|"HTTPS :443"| P["既存リバースプロキシ"]
+    P -->|"既存経路"| M["Minecraft（変更なし）"]
+    P -->|"/mailbox/"| B["127.0.0.1:18080<br/>Mailbox"]
+    P -->|"別ホスト名"| N["127.0.0.1:18081<br/>ntfy"]
+    B --> V[("永続SQLite")]
+```
+
+専用HTTPSオリジンを推奨。同じホストの /minecraft/ と /mailbox/ はブラウザー上で隔離されない。既存サービスを含むオリジンの信頼条件を確認するまで実際の郵便物画像を公開しない。
+
+Nginxの場合は[設定例](reverse-proxy/nginx.example.conf)を参考に、既存の設定をバックアップして必要なlocationだけを追加する。limit_req_zoneはhttpスコープ、locationは該当TLS serverスコープに配置する。既存設定や証明書を置き換えない。別のプロキシを使用している場合は同等の設定に読み替える。
+
+| 設定 | 必須条件 |
+|---|---|
+| 転送先 | http://127.0.0.1:18080 |
+| パス | /mailbox/ を維持 |
+| TLS | 有効なHTTPS証明書 |
+| 最大本文 | 画像512 KiB、ログイン4 KiB |
+| 制限 | ログイン・画像送信のレート、接続数、本文時間 |
+| 公開ポート | 443のみ。18080/18081を外部へ公開しない |
+
+Nginxの例（管理方式がsystemdの場合）：
+
+```bash
+sudo nginx -t
+# 設定検査成功時だけ実行
+sudo systemctl reload nginx
+```
+
+スマホで実際のHTTPSオリジンに /mailbox/ を付けて開き、閲覧用認証情報でログインする。ログアウトして再度アクセスできないこと、既存Minecraftが正常なことを確認する。公開URL、既存プロキシ製品、証明書取得方式は環境依存で、実際の構成は未確認。
+
+## 3. 通知と監視を有効にする
+
+[ntfy導入手順](ntfy/README.md)に従って非公開トピックを用意する。deploy/.envに以下を設定する。例示ドメインは実際の値に置換。
+
+```dotenv
+NTFY_URL=https://ntfy.example.invalid/mailbox-events
+NTFY_TOKEN=発行した送信用トークン
+DASHBOARD_URL=https://mailbox.example.invalid/mailbox/
+MONITOR_START_SLOT=2026-12-16T08:00:00+09:00
+```
+
+監視開始時刻はこれから迎える実際の撮影枠に変更する。カメラ準備前には設定しない。一度DBへ記録された開始時刻は環境変数だけで変更できない。
+
+```bash
+docker compose -p mailbox-monitor up -d
+docker compose -p mailbox-monitor ps
+```
+
+認識・電池残量は[校正手順](../docs/calibration.md)を参照。
+
+## 4. 日常の管理・停止
+
+| 操作 | コマンド（deploy/ 内） |
+|---|---|
+| 状態確認 | `docker compose -p mailbox-monitor ps` |
+| ログ確認 | `docker compose -p mailbox-monitor logs --tail=100 mailbox` |
+| 停止 | `docker compose -p mailbox-monitor stop` |
+| 再開 | `docker compose -p mailbox-monitor up -d` |
+
+更新前にバックアップし、使用するコミットとCI結果を確認する。無条件に最新コミットを導入しない。
+
+<details>
+<summary>詳細：バックアップ、ロールバック、認証・安全性</summary>
 
 .env.example を .env にコピーし、独立したランダムな認証情報（24文字以上、例：`openssl rand -hex 32`）を設定する。deploy/ から `docker compose up --build` を実行する。ホストのループバック18080で待ち受ける。
 
@@ -20,3 +136,5 @@ PUBLIC_ORIGIN に外部HTTPSオリジンを指定する（/mailbox/ なし）。
 実際のサーバー接続・導入は未実施。ホスト名、TLS証明書、プロキシ実装、秘密情報は運用者が設定する。
 
 スキーマ初期化はトランザクション内で実行し、未対応の新しいスキーマは起動拒否する。認証情報世代管理への初回更新で旧セッションを失効させる。以前のパスワードに戻した場合も認証情報変更で永続的にセッションを失効する。古いDBを復元した場合は閲覧認証情報を変更し、バックアップ内のセッション再利用を防ぐ。サーバー同時処理上限は32。プロキシのリクエスト・レート・接続数制限は引き続き必要。
+
+</details>

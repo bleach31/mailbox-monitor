@@ -1,5 +1,62 @@
 # アーキテクチャ
 
+[利用者向け導入ガイド](getting-started.md)
+
+## 全体構成
+
+```mermaid
+flowchart TB
+ subgraph Edge[Timer Camera F]
+  RTC[RTC・スケジュール] --> CAP[撮影・電源管理]
+  CAP --> TLS[HTTPS送信]
+ end
+ TLS --> PROXY[HTTPSリバースプロキシ]
+ subgraph Server[Oracle A1 / Mailbox]
+  PROXY --> API[認証付きデバイスAPI]
+  PROXY --> UI[認証付きWeb UI]
+  API --> APP[撮影受信ユースケース]
+  APP --> DET[認識アダプター]
+  APP --> DB[(SQLite)]
+  MON[サーバー監視] --> DB
+  UI --> DB
+  DB --> OUT[Outbox配送]
+ end
+ OUT --> N[非公開ntfy]
+ N --> PHONE[スマホ]
+ PHONE --> PROXY
+```
+
+## 状態の関係
+
+```mermaid
+stateDiagram-v2
+ state "郵便物なし" as EMPTY
+ state "郵便物あり" as OCCUPIED
+ state "判定不能" as UNKNOWN
+ EMPTY --> OCCUPIED: 投函通知
+ OCCUPIED --> OCCUPIED: 追加投函の可能性・通知
+ OCCUPIED --> EMPTY: 回収・通知なし
+ EMPTY --> UNKNOWN: 判定不能
+ OCCUPIED --> UNKNOWN: 判定不能
+ UNKNOWN --> EMPTY: 正常判定へ
+ UNKNOWN --> OCCUPIED: 正常判定へ
+```
+
+UNKNOWNでも最後の正常判定を保持する。認識状態と通信状態は独立。認識校正変更時には比較基準をリセットする。
+
+```mermaid
+stateDiagram-v2
+ state "正常" as NORMAL
+ state "1回未着" as DEGRADED
+ state "通信途絶" as OFFLINE
+ NORMAL --> DEGRADED: 1枠未着
+ DEGRADED --> OFFLINE: 2枠連続未着・通知
+ DEGRADED --> NORMAL: 受信
+ OFFLINE --> NORMAL: 受信・復帰通知
+```
+
+## 実装詳細
+
 ARM64サーバーはモジュラーモノリス、エッジは時間制限付きの撮影・送信状態機械とする。
 
 ドメイン層はスケジュールと状態判定ポリシーを担当し、アプリケーション層がユースケースを制御する。SQLite、画像デコード、ntfyはアダプター、HTTPはプレゼンテーション層とする。依存方向は内側へ向ける。

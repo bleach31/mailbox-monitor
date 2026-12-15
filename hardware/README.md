@@ -15,6 +15,19 @@ M5Stack U082-Fの[公式寸法図](https://docs.m5stack.com/ja/unit/TimerCamera-
 
 OpenSCADのローカル出力は閉じた一体メッシュ、体積6667.3 mm³。メッシュの妥当性を示すが、強度・互換性は保証しない。
 
+## 先にSTLを取得する
+
+[GitHub Actions](https://github.com/bleach31/mailbox-monitor/actions) の対象コミットのCIから hardware-cad ジョブを確認し、Artifactsの timercam-f-wall-holder-rev-a をダウンロードしてZIPを展開する。アーティファクトの期限切れ・未生成時はOpenSCADソースから生成する。
+
+```mermaid
+flowchart LR
+ A[STLを取得] --> B[Bambu Studioに読み込み]
+ B --> C[テープ面を下にして印刷]
+ C --> D[本体の嵌合確認]
+ D --> E[仮置きして画角とWi-Fi確認]
+ E --> F[両面テープで壁面固定]
+```
+
 ## Bambu P1Sでの印刷
 
 弾性ラッチにはPETGを推奨。テープ面を下にして積層0.2 mm、壁4周、インフィル20〜30%。45度のレール爪でサポート不要を意図するが、スライサーでオーバーハングを確認する。

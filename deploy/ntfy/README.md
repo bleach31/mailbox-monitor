@@ -1,4 +1,64 @@
-# 非公開ntfy導入（ステージング）
+# ntfy通知の導入手順
+
+[初回導入ガイド](../../docs/getting-started.md)
+
+```mermaid
+flowchart LR
+ B["Mailboxサーバー"] -->|"送信用トークン<br/>書き込みのみ"| T["非公開<br/>mailbox-events"]
+ T -->|"購読用ユーザー<br/>読み取りのみ"| U["スマホのntfy"]
+ X["未認証利用者"] -.拒否.-> T
+```
+
+既存の非公開ntfyを使う場合は新規コンテナの起動を省略し、専用トピック・権限を設定する。
+
+## 1. A1にntfyを起動
+
+実行場所はリポジトリの deploy/ntfy/。UID/GID 10001の初期設定を使用する場合：
+
+```bash
+sudo install -d -m 0700 -o 10001 -g 10001 data
+umask 077
+cp -n .env.example .env
+chmod 600 .env
+nano .env
+```
+
+NTFY_BASE_URLに実際の専用HTTPSオリジンを設定する。次に起動する。
+
+```bash
+docker compose -p mailbox-ntfy up -d
+docker compose -p mailbox-ntfy ps
+curl -fsS http://127.0.0.1:18081/v1/health
+```
+
+リバースプロキシへ専用ホスト名を追加し、18081に転送する。[設定例](../reverse-proxy/nginx.example.conf)を参照。TLSとストリーミング接続が必要。
+
+## 2. 権限を設定する
+
+```bash
+docker compose -p mailbox-ntfy exec ntfy ntfy user add mailbox-publisher
+docker compose -p mailbox-ntfy exec ntfy ntfy user add mailbox-reader
+docker compose -p mailbox-ntfy exec ntfy ntfy access mailbox-publisher mailbox-events wo
+docker compose -p mailbox-ntfy exec ntfy ntfy access mailbox-reader mailbox-events ro
+docker compose -p mailbox-ntfy exec ntfy ntfy token add mailbox-publisher
+```
+
+出力されたトークンは deploy/.env の NTFY_TOKEN へ。公開しない。
+
+## 3. スマホで受信確認
+
+ntfyアプリの購読画面でカスタムサーバーURLを指定し、mailbox-readerでログイン、mailbox-eventsを購読する。アプリの版により表示名は異なる。
+
+A1またはPCで次を実行（実URLへ変更。curlがパスワードを対話入力する）：
+
+```bash
+curl -u mailbox-publisher -d 'Mailbox 通知テスト' https://ntfy.example.invalid/mailbox-events
+```
+
+**成功条件：** スマホに試験通知が届く。匿名の送信・購読、購読者の送信、送信者の購読は拒否されることを確認。確認後、[Mailbox側の設定](../README.md#3-通知と監視を有効にする)へ進む。
+
+<details>
+<summary>詳細：公開前確認、権限、バックアップ</summary>
 
 参考：[設定](https://docs.ntfy.sh/config/)、[インストール](https://docs.ntfy.sh/install/)。確認済みリリースを固定する。初期候補はv2.38.4（本番公開前にARM64マニフェスト・脆弱性を確認）。Mailboxのサブパスではなく別のHTTPSオリジンを使う。既存の非公開ntfyがあれば再利用する。
 
@@ -25,3 +85,5 @@ docker compose exec ntfy ntfy token add mailbox-publisher
 Androidではバックグラウンド受信に電池最適化の除外が必要な場合がある。スマホへの配送は別途運用確認する。上流プッシュ中継は無効。iOS追加時は配送・プライバシー条件を見直す。
 
 認証・キャッシュDBを安全にバックアップし、Gitに含めない。ロールバックは独立したComposeプロジェクトのみ停止し、Mailbox・Minecraftには影響させない。
+
+</details>
