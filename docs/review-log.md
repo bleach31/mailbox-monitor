@@ -36,3 +36,5 @@
 - Added offline labelled-sequence evaluation and an actual ntfy container ACL smoke test with synthetic CI credentials. No real mailbox images or host configuration required.
 
 - Tightened image decoder to JPEG-only dispatch, rechecked slot deadline under the monitoring transaction lock (late decode cannot produce a spurious recovery), and used a relative redirect for /mailbox without relying on forwarded Host/scheme. Added boundary test.
+
+- Previous firmware CI resolved Arduino 2.0.17 / ESP-IDF 4.4.7, an old branch. Migrate to official PlatformIO 8.0.0 with Arduino 3.3.12/IDF 5.5.5 as a lower-risk upgrade than a new Arduino major version. Build and physical compatibility must be verified; this does not establish absence of native advisories. Sources: https://github.com/platformio/platform-espressif32/releases/tag/v8.0.0 and https://docs.espressif.com/projects/esp-idf/en/latest/esp32/versions.html.

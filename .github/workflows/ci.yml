@@ -34,6 +34,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install platformio==6.1.18
       - run: pio run -d firmware
+      - run: pio pkg list -d firmware
   dependency-audit:
     runs-on: ubuntu-latest
     steps:

@@ -127,7 +127,7 @@ bool valid_slot(time_t now,char* slot,size_t size){
 
 bool camera_start(){
   camera_config_t c{};
-  c.pin_pwdn=-1;c.pin_reset=15;c.pin_xclk=27;c.pin_sscb_sda=25;c.pin_sscb_scl=23;
+  c.pin_pwdn=-1;c.pin_reset=15;c.pin_xclk=27;c.pin_sccb_sda=25;c.pin_sccb_scl=23;
   c.pin_d7=19;c.pin_d6=36;c.pin_d5=18;c.pin_d4=39;c.pin_d3=5;c.pin_d2=34;c.pin_d1=35;c.pin_d0=32;
   c.pin_vsync=22;c.pin_href=26;c.pin_pclk=21;c.xclk_freq_hz=20000000;
   c.ledc_timer=LEDC_TIMER_0;c.ledc_channel=LEDC_CHANNEL_0;
