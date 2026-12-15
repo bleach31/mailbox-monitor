@@ -1,3 +1,9 @@
-# Firmware status
+# Firmware (experimental)
 
-Portable schedule first. Actual camera/RTC/HTTPS hardware adapter is pending; do not flash as-is. Reference: https://docs.m5stack.com/en/unit/TimerCamera-F and https://github.com/m5stack/TimerCam-arduino. Need validate power latch on battery, BM8563 long alarm (11h), invalid RTC fallback, camera night mode, TLS root CA and total network deadline. Capture at scheduled slots only. No continuous video or illumination. Never call setInsecure. Local credentials must not enter repository.
+PlatformIO target m5stack-timer-cam, Arduino ESP32 2.x, OV3660. Copy include/local_config.example.h to include/local_config.h and configure Wi-Fi, HTTPS endpoint, per-device token and the correct CA certificate locally. Do not commit credentials. Unconfigured build is safe to compile; does not send images.
+
+UTC RTC, JST schedule. BM8563 absolute hour/minute alarm handles 21:00 to 08:00; relative countdown is only for invalid RTC recovery, not normal capture. ESP deep-sleep timer fallback is for USB testing. 30s capture/network watchdog; maximum 3 HTTP attempts including initial; no redirects, TLS verification required. Same buffer reused on retry. VGA, auto exposure/gain, AEC2 night mode, discard 3 warm-up frames. No lighting.
+
+Reference: https://docs.m5stack.com/en/unit/TimerCamera-F and https://github.com/m5stack/TimerCam-arduino (pinout and RTC alarm behavior), https://github.com/espressif/esp32-camera (sensor control).
+
+Hardware gates: verify power latch/RTC interrupt, UTC write and readback, USB fallback and watchdog behavior, no boot-loop on brownout, NTP synchronization (valid RTC currently permits upload without waiting for NTP), actual low-light exposure stabilization, voltage calibration, TLS chain and HTTP fault injection. Do not deploy unattended before real-device tests.

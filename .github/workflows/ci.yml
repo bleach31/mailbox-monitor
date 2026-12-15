@@ -23,6 +23,15 @@ jobs:
       - uses: actions/checkout@v4
       - run: g++ -std=c++17 -Wall -Wextra -Werror firmware/tests/schedule.cpp -o /tmp/mailbox-schedule
       - run: /tmp/mailbox-schedule
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install platformio==6.1.18
+      - run: pio run -d firmware
   container:
     runs-on: ubuntu-24.04-arm
     steps:
