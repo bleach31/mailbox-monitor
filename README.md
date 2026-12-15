@@ -8,4 +8,4 @@
 
 試作段階。実機で撮影・通信を確認してから設置する。
 
-[サーバー設定・更新](deploy/README.md) ｜ [カメラ設定](firmware/README.md) ｜ [ホルダー](hardware/README.md) ｜ [認識校正](docs/calibration.md)
+[サーバー設定・更新](deploy/README.md) ｜ [カメラ設定](firmware/README.md) ｜ [LED回路図](hardware/grove-led.md) ｜ [ホルダー](hardware/README.md) ｜ [認識校正](docs/calibration.md)
