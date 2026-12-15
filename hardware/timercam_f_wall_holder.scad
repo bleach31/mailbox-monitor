@@ -1,4 +1,4 @@
-// Timer Camera F U082-F wall holder, rev B. Units mm.
+// Timer Camera F U082-F wall holder, rev C. Units mm.
 // Print with tape face on the build plate (as modelled). PETG preferred.
 // Source: https://docs.m5stack.com/ja/unit/TimerCamera-F
 // Nominal body 24 x 48 x 20 mm; lens projects a further 3.3 mm.
@@ -27,6 +27,15 @@ outside = inside + rail_wall;
 front = base + body_d + front_clearance;
 arm_x = outside + arm_gap;
 keeper_y = bottom_gap + body_h + keeper_gap;
+// LED faces the same direction as the camera (+Z). Flange seats underneath the collar.
+led_hole = 5.1;
+led_od = 9;
+led_x = -outside - 3.5;
+led_y = 19.5;
+led_top = front - 2;
+led_ring = 3;
+led_window = 6.5;
+led_window_top = led_top-led_ring;
 // A pair of 45 degree self-supporting lips. Device slides along Y.
 module right_rail(y0,y1) {
     translate([0,y1,0]) rotate([90,0,0]) linear_extrude(height=y1-y0)
@@ -61,7 +70,22 @@ module holder() {
             cube([arm_x+arm_t-keeper_width,keeper_length,arm_height]);
     }
 }
+module led_holder() {
+    difference() {
+        translate([led_x,led_y,0]) cylinder(d=led_od,h=led_top,$fn=96);
+        // Insert the dome upward from the side window. The flange is retained
+        // below the collar; the lower cavity clears the flange and solder joints.
+        translate([led_x,led_y,led_window_top-0.1]) cylinder(d=led_hole,h=led_ring+0.2,$fn=96);
+        translate([led_x,led_y,-0.1]) cylinder(d=led_window,h=led_window_top+0.1,$fn=96);
+        translate([led_x-led_od/2-0.1,led_y-led_window/2,-0.1])
+            cube([led_od/2+0.1,led_window,led_window_top+0.1]);
+        // Lead-in chamfer at the underside of the collar.
+        translate([led_x,led_y,led_window_top-0.01]) cylinder(d1=led_hole+0.6,d2=led_hole,h=0.31,$fn=96);
+    }
+}
 assert(side_clearance>0 && front_clearance>0 && lip>0);
 assert(rail_top < body_h-14-18.1/2+bottom_gap);
 assert(plate_end < keeper_y);
-holder();
+assert(led_x+led_hole/2 < -outside);
+assert(led_x+led_od/2 > -outside);
+union(){holder();led_holder();}
