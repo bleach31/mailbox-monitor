@@ -2,7 +2,7 @@
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from .domain import JST, health_at, slot_key, transition
+from .domain import JST, accepts, health_at, slot_key, transition
 from .battery import low_battery_state
 
 class Store:
@@ -54,9 +54,13 @@ class Store:
         finally:
             db.close()
 
-    def classify_and_ingest(self, slot, now, digest, jpeg, battery, rssi, detector):
-        # Serialize detection and update so prior known image is consistent.
+    def classify_and_ingest(self, slot, clock, digest, jpeg, battery, rssi, detector):
+        # Evaluate the deadline after acquiring the same lock used by the monitor.
+        # An expired request cannot overwrite state after a missed-slot decision.
         with self.tx() as db:
+            now = clock()
+            if not accepts(slot, now):
+                raise ValueError("slot outside acceptance window")
             key = slot_key(slot)
             existing = db.execute("SELECT digest FROM capture WHERE slot=?", (key,)).fetchone()
             if existing:

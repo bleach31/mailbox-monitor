@@ -57,7 +57,11 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
             except asyncio.CancelledError:
                 pass
 
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan, redirect_slashes=False)
+
+    @app.get(PREFIX, include_in_schema=False)
+    async def mailbox_root():
+        return RedirectResponse(PREFIX + "/", status_code=308)
 
     @app.middleware("http")
     async def security_headers(request, call_next):

@@ -10,11 +10,11 @@ def validate_jpeg(data):
     if not 0 < len(data) <= MAX_BYTES:
         raise ValueError("invalid image length")
     try:
-        with Image.open(BytesIO(data)) as im:
+        with Image.open(BytesIO(data), formats=["JPEG"]) as im:
             if im.format != "JPEG" or not 0 < im.width * im.height <= MAX_PIXELS:
                 raise ValueError("invalid image dimensions or format")
             im.verify()
-        with Image.open(BytesIO(data)) as im:
+        with Image.open(BytesIO(data), formats=["JPEG"]) as im:
             rgb = im.convert("RGB")
             out = BytesIO()
             rgb.save(out, format="JPEG", quality=85)

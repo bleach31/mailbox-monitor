@@ -34,3 +34,5 @@
 - Battery estimate now uses an optional explicit monotonic voltage curve; default remains raw voltage only. Low battery alert at <=20%, rearm at >=30%; hysteresis survives restart. Example curve is synthetic; approval requires actual battery measurements.
 
 - Added offline labelled-sequence evaluation and an actual ntfy container ACL smoke test with synthetic CI credentials. No real mailbox images or host configuration required.
+
+- Tightened image decoder to JPEG-only dispatch, rechecked slot deadline under the monitoring transaction lock (late decode cannot produce a spurious recovery), and used a relative redirect for /mailbox without relying on forwarded Host/scheme. Added boundary test.

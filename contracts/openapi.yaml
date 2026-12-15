@@ -12,7 +12,7 @@ paths:
         Single enrolled device. Canonical JST timestamps must match the scheduled
         hours 08, 10, 12, 14, 16, 18, 20, 21, minute and second zero.
         Accepted only from the slot start (inclusive) until five minutes later
-        (exclusive), based on server time. Retries must reuse the exact JPEG.
+        (exclusive), based on server time at transaction admission after validation. Retries must reuse the exact JPEG.
         Metadata of the first accepted request is authoritative.
       security:
         - deviceToken: []
