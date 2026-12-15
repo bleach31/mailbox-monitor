@@ -1,0 +1,3 @@
+# Staging only
+
+Copy .env.example to .env, set independent random credentials (at least 24 characters; e.g. openssl rand -hex 32). Run docker compose up --build from deploy/. The app listens on host loopback 18080. Existing proxy must preserve /mailbox/ path, enforce HTTPS, body <=512 KiB, request timeouts and rate limits. Do not expose 18080 or modify existing routes. Verify authorization, path routing, non-root volume permissions, TLS, backup, and ARM64 build first. Configure private ntfy ACL and token separately; no images attached. This is not a production deployment recipe until verification is completed.
