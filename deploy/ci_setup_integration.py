@@ -10,6 +10,7 @@ from pathlib import Path
 import os
 import subprocess
 import sys
+import time
 import urllib.parse
 import urllib.request
 import urllib.error
@@ -69,11 +70,19 @@ def reload():
 def request(path, data=None, headers=None):
     req=urllib.request.Request(ORIGIN+path, data=data, headers=headers or {})
     opener=urllib.request.build_opener(setup.NoRedirect())
-    try:
-        with opener.open(req, timeout=10) as response:
-            return response.status, response.headers, response.read()
-    except urllib.error.HTTPError as exc:
-        return exc.code, exc.headers, exc.read()
+    # The installer and migration test also consume the real login rate limit
+    # (5 requests/minute, burst 5). Pace only rejected login requests; do not
+    # weaken production Nginx limits or retry other unexpected failures.
+    for attempt in range(3):
+        try:
+            with opener.open(req, timeout=10) as response:
+                return response.status, response.headers, response.read()
+        except urllib.error.HTTPError as exc:
+            result=exc.code, exc.headers, exc.read()
+        if path!="/mailbox/login" or result[0]!=429 or attempt==2:
+            return result
+        print("Login rate limit reached (429); allowing one request slot to replenish",flush=True)
+        time.sleep(13)
 
 def existing_ok():
     setup.wait_http(ORIGIN+"/existing/", 200)
@@ -118,7 +127,9 @@ def auth_tests():
     assert request("/mailbox/")[0]==303
     assert request("/mailbox/images/unknown")[0]==401
     assert request("/mailbox/login",b"user=x&password=y",{"Origin":"null"})[0]==403
-    assert request("/mailbox/login")[1]["Referrer-Policy"]=="same-origin"
+    code,headers,_=request("/mailbox/login")
+    assert code==200, f"login page returned {code}"
+    assert headers["Referrer-Policy"]=="same-origin", "unexpected login Referrer-Policy"
     cookie=login()
     assert request("/mailbox/logout",b"",{"Cookie":cookie,"Origin":ORIGIN})[0]==303
     assert request("/mailbox/",headers={"Cookie":cookie})[0]==303
