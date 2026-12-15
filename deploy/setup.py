@@ -387,7 +387,6 @@ def main():
     if os.geteuid()==0:
         raise Stop("sudoなしで python3 deploy/setup.py を実行してください")
     os.umask(0o077)
-    run("sudo","-v")
     raw,old=read_env(DEPLOY/".env")
     dump=run("sudo","nginx","-T",capture=True)
     files=dump_files(dump)
