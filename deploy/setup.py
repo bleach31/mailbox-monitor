@@ -345,10 +345,9 @@ def provision_ntfy(origin, raw, old, reader, reader_password):
     fresh = not marker.exists()
     if marker.exists() and nold.get("NTFY_BASE_URL",origin)!=origin:
         raise Stop("既存ntfyのホスト名変更は手動で行ってください。")
+    previous_reader = marker.read_text().strip() if marker.exists() else reader
     if not marker.exists():
         marker.write_text(reader+"\n")
-    elif marker.read_text().strip()!=reader:
-        raise Stop("既存の購読ユーザー名を指定してください")
     save_env(file,nraw,{"NTFY_BASE_URL":origin,"NTFY_UID":"10001","NTFY_GID":"10001"})
     if fresh or not (directory/"data").exists():
         run("sudo","install","-d","-m","0700","-o","10001","-g","10001",str(directory/"data"))
@@ -389,6 +388,13 @@ def provision_ntfy(origin, raw, old, reader, reader_password):
         raise Stop("ntfy送信者の購読が拒否されません")
     if status(local,b"Mailbox setup test",{"Authorization":"Bearer "+token})!=200 or status(local+"/json?poll=1",headers={"Authorization":basic})!=200:
         raise Stop("ntfy送受信テストに失敗")
+    # The dedicated ntfy instance has one managed reader. Retire the previous
+    # reader only after the shared credentials and publisher token work.
+    if previous_reader != reader:
+        listing=compose("exec","-T","ntfy","ntfy","user","list",ntfy=True,capture=True)
+        if previous_reader and previous_reader != "mailbox-publisher" and re.search(r"(?m)^\s*user\s+"+re.escape(previous_reader)+r"\s+\(",listing):
+            compose("exec","-T","ntfy","ntfy","user","del",previous_reader,ntfy=True,capture=True)
+        marker.write_text(reader+"\n")
     save_env(DEPLOY/".env",raw,{"NTFY_URL":origin+"/mailbox-events","NTFY_TOKEN":token})
     return reader
 
@@ -416,8 +422,7 @@ def main():
         raise Stop("独立した24文字以上の認証情報が必要")
     local_ntfy=False
     keep=bool(old.get("NTFY_URL") and old.get("NTFY_TOKEN"))
-    reader="mailbox-reader"
-    reader_password=None
+    reader=user
     managed=DEPLOY/"ntfy"/".env.setup-managed"
     if keep and managed.exists():
         if old.get("NTFY_URL")!=origin+"/mailbox-events":
@@ -428,19 +433,20 @@ def main():
         print("既存の通知設定を使います。")
     elif yes("スマホへの通知も設定しますか？"):
         local_ntfy=True
-        reader=ask("ntfy購読ユーザー名",managed.read_text().strip() if managed.exists() else "mailbox-reader")
-        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}",reader) or reader=="mailbox-publisher":
-            raise Stop("購読ユーザー名が不正")
-        reader_password=password("ntfy購読パスワード",minimum=12)
+    if local_ntfy and (not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}",reader) or reader.lower() in ("mailbox-publisher","everyone")):
+        raise Stop("通知を使う場合は、閲覧ユーザー名を英数字・._- にしてください（先頭は英数字または_）。mailbox-publisher と everyone は使えません。")
+    if local_ntfy and len(pw.encode())>72:
+        raise Stop("通知を使う場合は閲覧パスワードを72バイト以内にしてください。")
     changes=plan_proxy(files,host,local_ntfy)
     check_port(18080,"mailbox-monitor","mailbox",DEPLOY)
     if local_ntfy:
         check_port(18081,"mailbox-ntfy","ntfy",DEPLOY/"ntfy")
-        if not keep:
-            check_ntfy_data(DEPLOY/"ntfy")
+        check_ntfy_data(DEPLOY/"ntfy")
     print("\n設定内容:")
     print("  Web画面:",origin+"/mailbox/")
     print("  通知:", "このホストで有効" if local_ntfy else "既存設定を使用" if keep else "なし")
+    if local_ntfy:
+        print("  Web画面と通知は同じユーザー名・パスワードを使います。")
     print("  Nginx:", "郵便受け"+("・通知" if local_ntfy else "")+"の設定を更新" if changes else "変更なし")
     if local_ntfy and NTFY in changes:
         print("  未使用のトップページを通知用に使います。")
@@ -448,13 +454,9 @@ def main():
     if not yes("この内容でセットアップしますか？"):
         raise Stop("設定を変更していません")
     save_env(DEPLOY/".env",raw,{"PUBLIC_ORIGIN":origin,"VIEWER_USER":user,"VIEWER_PASSWORD":pw,"DEVICE_TOKEN":device,"DASHBOARD_URL":None})
-    if local_ntfy and not keep:
+    if local_ntfy:
         raw,old=read_env(DEPLOY/".env")
-        provision_ntfy(origin,raw,old,reader,reader_password)
-    elif local_ntfy:
-        reader=managed.read_text().strip()
-        compose("up","-d",ntfy=True)
-        wait_http("http://127.0.0.1:18081/v1/health",200)
+        provision_ntfy(origin,raw,old,reader,pw)
     compose("up","-d","--build","mailbox")
     wait_http("http://127.0.0.1:18080/mailbox/login",200)
     def verify():
@@ -485,7 +487,7 @@ def main():
             print("   サーバー:",origin)
             print("   トピック: mailbox-events")
             print("   ユーザー名:",reader)
-            print("   パスワード: ntfy購読用に設定したもの")
+            print("   パスワード: Web画面と同じもの")
         else:
             print("   既存のntfyサーバー・購読設定を使用してください。")
         print("\n   購読できたら、このサーバーで次の2行を実行してください。")
