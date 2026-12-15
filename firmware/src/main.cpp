@@ -6,6 +6,8 @@
 #include <esp_camera.h>
 #include <esp_sleep.h>
 #include <esp_timer.h>
+#include <driver/gpio.h>
+#include <esp_sntp.h>
 #include <time.h>
 #include <sys/time.h>
 #include "schedule.h"
@@ -21,6 +23,8 @@ constexpr int JST_SECONDS=9*3600, GRACE_SECONDS=300;
 constexpr uint32_t BUDGET_MS=30000;
 constexpr int MAX_JPEG=512*1024;
 uint64_t fallback_us=900ULL*1000000ULL;
+bool rtc_armed=false;
+time_t wake_at=0;
 esp_timer_handle_t deadline_timer=nullptr;
 
 uint8_t bcd(int n){return uint8_t((n/10)*16+n%10);}
@@ -46,9 +50,12 @@ bool rtc_time(time_t& out){
   t.tm_mday=dec(r[3]&0x3f);t.tm_mon=dec(r[5]&0x1f)-1;t.tm_year=100+dec(r[6]);
   if((r[5]&0x80)||t.tm_year<124||t.tm_mon<0||t.tm_mon>11||t.tm_mday<1||t.tm_mday>31||
      t.tm_hour>23||t.tm_min>59||t.tm_sec>59) return false;
+  const tm requested=t;
   out=mktime(&t);
   tm check{};gmtime_r(&out,&check);
-  return check.tm_year==t.tm_year && check.tm_mon==t.tm_mon && check.tm_mday==t.tm_mday;
+  return check.tm_year==requested.tm_year && check.tm_mon==requested.tm_mon &&
+         check.tm_mday==requested.tm_mday && check.tm_hour==requested.tm_hour &&
+         check.tm_min==requested.tm_min && check.tm_sec==requested.tm_sec;
 }
 bool write_clock(time_t now){
   tm t{};gmtime_r(&now,&t);
@@ -58,7 +65,11 @@ bool write_clock(time_t now){
 }
 bool arm_relative(){
   // BM8563 1-minute countdown, used only for invalid RTC recovery.
-  return reg(1,0)&&reg(0x0e,0)&&reg(0x0f,15)&&reg(1,1)&&reg(0x0e,0x83);
+  rtc_armed=false;wake_at=0;fallback_us=900ULL*1000000ULL;
+  uint8_t verify=0;
+  rtc_armed=reg(1,0)&&reg(0x0e,0)&&reg(0x0f,15)&&reg(1,1)&&reg(0x0e,0x83)&&
+            read_reg(0x0e,&verify,1)&&verify==0x83;
+  return rtc_armed;
 }
 time_t next_capture(time_t now){
   time_t local=now+JST_SECONDS;tm t{};gmtime_r(&local,&t);
@@ -70,13 +81,27 @@ bool arm_next(time_t now){
   // Date and weekday disabled: the next matching HH:MM is <24h away.
   uint8_t alarm[]={bcd(t.tm_min),bcd(t.tm_hour),0x80,0x80}, verify[4];
   fallback_us=uint64_t(next-now)*1000000ULL;
-  return reg(1,0)&&reg(0x0e,0)&&write_reg(9,alarm,4)&&
-         read_reg(9,verify,4)&&memcmp(alarm,verify,4)==0&&reg(1,2);
+  wake_at=next;rtc_armed=false;
+  uint8_t status=0;
+  rtc_armed=reg(1,0)&&reg(0x0e,0)&&write_reg(9,alarm,4)&&
+         read_reg(9,verify,4)&&memcmp(alarm,verify,4)==0&&reg(1,2)&&
+         read_reg(1,&status,1)&&(status&2);
+  return rtc_armed;
 }
 void sleep_now(){
-  // ESP timer is a backup for USB-powered testing or RTC programming failure.
-  esp_sleep_enable_timer_wakeup(fallback_us);
-  digitalWrite(HOLD,LOW);
+  // If RTC programming failed, releasing the latch could turn the device off
+  // permanently. Hold power in ESP deep sleep and retry instead.
+  uint64_t delay_us=fallback_us;
+  const time_t now=time(nullptr);
+  if(wake_at && now>0 && wake_at>now) delay_us=uint64_t(wake_at-now)*1000000ULL;
+  esp_sleep_enable_timer_wakeup(delay_us);
+  if(rtc_armed){
+    digitalWrite(HOLD,LOW);
+  }else{
+    digitalWrite(HOLD,HIGH);
+    gpio_hold_en(GPIO_NUM_33);
+    gpio_deep_sleep_hold_en();
+  }
   esp_deep_sleep_start();
 }
 void deadline(void*){sleep_now();}
@@ -138,6 +163,7 @@ void upload(camera_fb_t* fb,const char* slot,uint32_t start){
 
 void setup(){
   pinMode(HOLD,OUTPUT);digitalWrite(HOLD,HIGH);
+  gpio_hold_dis(GPIO_NUM_33);gpio_deep_sleep_hold_dis();
   pinMode(2,OUTPUT);digitalWrite(2,LOW); // no lighting
   Serial.begin(115200);
   setenv("TZ","UTC0",1);tzset();
@@ -146,7 +172,7 @@ void setup(){
   time_t now=0;bool valid=rtc_time(now);
   if(valid){
     timeval tv{now,0};settimeofday(&tv,nullptr);
-    if(!arm_next(now)){arm_relative();fallback_us=900ULL*1000000ULL;sleep_now();}
+    if(!arm_next(now)){arm_relative();sleep_now();}
     char slot[40];
     if(!valid_slot(now,slot,sizeof(slot))) sleep_now();
   }else{
@@ -161,8 +187,11 @@ void setup(){
   while(WiFi.status()!=WL_CONNECTED&&remaining(start,22000)) delay(100);
   if(WiFi.status()==WL_CONNECTED){
     configTime(0,0,"ntp.nict.jp","pool.ntp.org");
-    // Existing RTC time is sufficient for TLS if NTP is unavailable.
-    while(time(nullptr)<1704067200&&remaining(start,15000)) delay(100);
+    // Wait briefly for an actual sync even when RTC was already valid.
+    // A valid RTC remains usable if the NTP server is temporarily unavailable.
+    const uint32_t sync_start=millis();
+    while(sntp_get_sync_status()!=SNTP_SYNC_STATUS_COMPLETED &&
+          millis()-sync_start<(valid?2000U:7000U) && remaining(start,15000)) delay(100);
     now=time(nullptr);
     char slot[40];
     if(now>=1704067200 && valid_slot(now,slot,sizeof(slot)) && camera_start()){
@@ -183,6 +212,6 @@ void setup(){
   WiFi.disconnect(true);
   now=time(nullptr);
   if(now>=1704067200&&write_clock(now)&&arm_next(now)) sleep_now();
-  arm_relative();fallback_us=900ULL*1000000ULL;sleep_now();
+  arm_relative();sleep_now();
 }
 void loop(){}

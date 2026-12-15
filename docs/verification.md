@@ -12,3 +12,9 @@ Open gates:
 - R11/R12: replay/auth/retention tests; backup/restore and log review pending.
 - ntfy ACL and device/reader permission isolation.
 No production deployment, no physical device flash.
+
+## Review round 1
+- Fixed server grace interval to [slot, slot+5min), explicit persisted monitoring enrollment, stale capture protection, upload body deadline, image read-time retention, independent exception handling for monitor/retention/outbox.
+- Added tests for night boundary, enrollment, retention, cross-role authentication and body limits.
+- RTC fail-safe keeps power latched on programming failure; absolute alarm readback and actual NTP sync wait added. Hardware verification still mandatory.
+- Security gate: same-origin sibling applications are not isolated; dedicated hostname preferred, otherwise audit every sibling. Basic auth remains a read-only staging choice.

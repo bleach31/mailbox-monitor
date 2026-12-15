@@ -7,3 +7,5 @@ UTC RTC, JST schedule. BM8563 absolute hour/minute alarm handles 21:00 to 08:00;
 Reference: https://docs.m5stack.com/en/unit/TimerCamera-F and https://github.com/m5stack/TimerCam-arduino (pinout and RTC alarm behavior), https://github.com/espressif/esp32-camera (sensor control).
 
 Hardware gates: verify power latch/RTC interrupt, UTC write and readback, USB fallback and watchdog behavior, no boot-loop on brownout, NTP synchronization (valid RTC currently permits upload without waiting for NTP), actual low-light exposure stabilization, voltage calibration, TLS chain and HTTP fault injection. Do not deploy unattended before real-device tests.
+
+RTC fail-safe: verify alarm registers and interrupt enable, keep the power latch asserted through ESP deep sleep if external RTC programming fails. This fallback consumes more energy than normal power-off and must be physically verified; check GPIO hold behavior, I2C disconnect, USB sleep and alarm recovery. The code briefly waits for actual SNTP completion even when a valid RTC exists. RTC date validation rejects dates normalized by mktime.
