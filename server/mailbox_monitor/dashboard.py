@@ -24,7 +24,7 @@ def render_login():
 def img_url(row):
     return "/mailbox/images/" + quote(row["slot"], safe="")
 
-def render_dashboard(state, latest, today, rows, more, now, number):
+def render_dashboard(state, latest, today, rows, more, now, number, battery_percent=None):
     local = now.astimezone(JST)
     activated = datetime.fromisoformat(state["activated"]) if state["activated"] else None
     received = {r["slot"] for r in today}
@@ -53,6 +53,7 @@ def render_dashboard(state, latest, today, rows, more, now, number):
     values = "".join((stat("最終撮影",latest["slot"] if latest else None),
                       stat("次回撮影",slot_key(next_slot(now))),
                       stat("電池電圧 (mV)",latest["battery"] if latest else None),
+                      stat("推定残量 (%)",battery_percent),
                       stat("Wi-Fi RSSI (dBm)",latest["rssi"] if latest else None)))
     return page("Mailbox Monitor", f"""<header><h1>Mailbox Monitor</h1><form action="/mailbox/logout" method="post"><button>ログアウト</button></form></header>
 <div class="panel"><span class="label">最後の画像による判定</span><span class="value">{esc(occupancy.get(state["occupancy"]))}</span>

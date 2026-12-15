@@ -3,10 +3,12 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from .domain import JST, health_at, slot_key, transition
+from .battery import low_battery_state
 
 class Store:
-    def __init__(self, path, activated=None):
+    def __init__(self, path, activated=None, battery_curve=None):
         self.path = path
+        self.battery_curve = battery_curve
         if activated is not None and activated.tzinfo is None:
             raise ValueError("activation timezone required")
         with self.tx() as db:
@@ -27,7 +29,10 @@ class Store:
                 db.execute("ALTER TABLE outbox ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
             if "next_attempt" not in columns:
                 db.execute("ALTER TABLE outbox ADD COLUMN next_attempt TEXT")
-            db.execute("INSERT OR IGNORE INTO state VALUES(1,?,?,?,?)",
+            state_columns = {r["name"] for r in db.execute("PRAGMA table_info(state)")}
+            if "battery_health" not in state_columns:
+                db.execute("ALTER TABLE state ADD COLUMN battery_health TEXT NOT NULL DEFAULT 'UNKNOWN'")
+            db.execute("INSERT OR IGNORE INTO state(id,activated,occupancy,last_known,health) VALUES(1,?,?,?,?)",
                        (slot_key(activated) if activated is not None else "", "UNKNOWN", "UNKNOWN", "UNKNOWN"))
             # First explicit enrollment enables an existing staging database.
             if activated is not None:
@@ -84,6 +89,11 @@ class Store:
         if event:
             self.enqueue(db, event, key)
         if state["activated"] and key >= state["activated"]:
+            if self.battery_curve:
+                health, alert = low_battery_state(state["battery_health"],self.battery_curve.estimate(battery))
+                db.execute("UPDATE state SET battery_health=? WHERE id=1",(health,))
+                if alert:
+                    self.enqueue(db,"low_battery",key)
             if state["health"] == "OFFLINE":
                 self.enqueue(db, "recovered", key)
             db.execute("UPDATE state SET health='NORMAL' WHERE id=1")

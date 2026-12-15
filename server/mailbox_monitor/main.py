@@ -16,6 +16,7 @@ from .auth import COOKIE, SESSION_TTL, ViewerSessions, same, validate_origin
 from .domain import parse_slot
 from .imaging import MAX_BYTES, validate_jpeg
 from .detector import UncalibratedDetector, load_detector
+from .battery import load_curve
 from .storage import Store
 from .ntfy import notifier
 from .dashboard import render_dashboard, render_login
@@ -160,7 +161,8 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
             raise HTTPException(400, "invalid page")
         now = clock()
         state, latest, today, rows, more = await run_in_threadpool(store.dashboard, now, page)
-        return HTMLResponse(render_dashboard(state, latest, today, rows, more, now, page))
+        return HTMLResponse(render_dashboard(state, latest, today, rows, more, now, page,
+                                             store.battery_curve.estimate(latest["battery"]) if latest and store.battery_curve else None))
 
     @app.get(PREFIX + "/images/{key}")
     async def get_image(request: Request, key: str):
@@ -179,5 +181,5 @@ def from_env():
     path = Path(os.environ.get("DB_PATH", "/data/mailbox.sqlite"))
     activation = os.environ.get("MONITOR_START_SLOT")
     start = parse_slot(activation) if activation else None
-    return create_app(Store(path, start), token, password, os.environ.get("VIEWER_USER", "viewer"), clock, send,
+    return create_app(Store(path, start, load_curve(os.environ.get("BATTERY_CURVE"))), token, password, os.environ.get("VIEWER_USER", "viewer"), clock, send,
                       public_origin=os.environ["PUBLIC_ORIGIN"], detector=load_detector(os.environ.get("CALIBRATION_DIR")))
