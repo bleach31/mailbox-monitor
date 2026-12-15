@@ -32,3 +32,5 @@
 - Added independent ntfy deployment, deny-all access, publisher/reader ACL procedure, non-root loopback service, reverse-proxy example, rollback/backup and calibration mount. Real proxy/ACL checks remain pending; image tag is a candidate pinned version, not yet container-verified.
 
 - Battery estimate now uses an optional explicit monotonic voltage curve; default remains raw voltage only. Low battery alert at <=20%, rearm at >=30%; hysteresis survives restart. Example curve is synthetic; approval requires actual battery measurements.
+
+- Added offline labelled-sequence evaluation and an actual ntfy container ACL smoke test with synthetic CI credentials. No real mailbox images or host configuration required.
