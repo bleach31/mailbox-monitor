@@ -17,44 +17,34 @@ class Store:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version > SCHEMA_VERSION:
                 raise RuntimeError("database schema is newer than this application")
+            if version == 0 and db.execute("SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name NOT LIKE \'sqlite_%\' LIMIT 1").fetchone():
+                raise RuntimeError("unsupported pre-release database")
             # executescript implicitly commits an active transaction; execute
             # each static DDL statement under the original BEGIN IMMEDIATE.
             schema = """
             CREATE TABLE IF NOT EXISTS capture(slot TEXT PRIMARY KEY, received TEXT NOT NULL,
               digest TEXT NOT NULL, jpeg BLOB, battery INTEGER, rssi INTEGER,
-              occupancy TEXT NOT NULL, reason TEXT NOT NULL);
+              occupancy TEXT NOT NULL, reason TEXT NOT NULL, detector_revision TEXT NOT NULL DEFAULT \'legacy\');
             CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY CHECK(id=1),
               activated TEXT NOT NULL, occupancy TEXT NOT NULL, last_known TEXT NOT NULL,
-              health TEXT NOT NULL);
+              health TEXT NOT NULL, battery_health TEXT NOT NULL DEFAULT \'UNKNOWN\');
             CREATE TABLE IF NOT EXISTS viewer_session(digest TEXT PRIMARY KEY, expires TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY, event TEXT NOT NULL,
-              slot TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0, UNIQUE(event,slot));
+              slot TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
+              next_attempt TEXT, cancelled INTEGER NOT NULL DEFAULT 0, UNIQUE(event,slot));
             CREATE TABLE IF NOT EXISTS auth_generation(id INTEGER PRIMARY KEY CHECK(id=1),
               fingerprint TEXT NOT NULL);
             """
             for statement in schema.split(";"):
                 if statement.strip():
                     db.execute(statement)
-            # Upgrade the original PoC database without discarding queued events.
-            columns = {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}
-            if "attempts" not in columns:
-                db.execute("ALTER TABLE outbox ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
-            if "next_attempt" not in columns:
-                db.execute("ALTER TABLE outbox ADD COLUMN next_attempt TEXT")
-            if "cancelled" not in columns:
+            # The previous deployed schema differs only by the cancellation flag.
+            if version == 1:
                 db.execute("ALTER TABLE outbox ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0")
-            # Upgrade existing queues: a later recovery proves the earlier
-            # unsent outage is no longer current, even after a subsequent outage.
-            db.execute("""UPDATE outbox AS old SET cancelled=1
-                WHERE old.sent=0 AND old.cancelled=0 AND old.event='offline'
-                AND EXISTS (SELECT 1 FROM outbox AS later
-                    WHERE later.event='recovered' AND later.id>old.id AND later.slot>=old.slot)""")
-            capture_columns = {r["name"] for r in db.execute("PRAGMA table_info(capture)")}
-            if "detector_revision" not in capture_columns:
-                db.execute("ALTER TABLE capture ADD COLUMN detector_revision TEXT NOT NULL DEFAULT 'legacy'")
-            state_columns = {r["name"] for r in db.execute("PRAGMA table_info(state)")}
-            if "battery_health" not in state_columns:
-                db.execute("ALTER TABLE state ADD COLUMN battery_health TEXT NOT NULL DEFAULT 'UNKNOWN'")
+                db.execute("""UPDATE outbox AS old SET cancelled=1
+                    WHERE old.sent=0 AND old.event='offline'
+                    AND EXISTS (SELECT 1 FROM outbox AS later
+                        WHERE later.event='recovered' AND later.id>old.id AND later.slot>=old.slot)""")
             db.execute("INSERT OR IGNORE INTO state(id,activated,occupancy,last_known,health) VALUES(1,?,?,?,?)",
                        (slot_key(activated) if activated is not None else "", "UNKNOWN", "UNKNOWN", "UNKNOWN"))
             # First explicit enrollment enables an existing staging database.
