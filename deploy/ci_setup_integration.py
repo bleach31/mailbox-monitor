@@ -106,7 +106,7 @@ def run_setup(*, existing=False, notifications=True, managed=False, expect_stop=
         if notifications:
             answers.append(READER)
             passwords.extend([READER_PASSWORD,READER_PASSWORD])
-    answers.extend(["y","y"])
+    answers.append("y")
     with patch("builtins.input",side_effect=answers), patch.object(setup.getpass,"getpass",side_effect=passwords):
         try:
             setup.main()
