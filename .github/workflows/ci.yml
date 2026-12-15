@@ -25,6 +25,44 @@ jobs:
         with:
           python-version: '3.12'
       - run: python deploy/test_setup.py
+  setup-integration:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [fresh, migration]
+    env:
+      MAILBOX_DISPOSABLE_VM: "yes"
+      NO_PROXY: localhost,127.0.0.1,mailbox-ci.test
+      no_proxy: localhost,127.0.0.1,mailbox-ci.test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare isolated existing HTTPS server
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nginx openssl ca-certificates
+          sudo rm -f /etc/nginx/sites-enabled/default
+          printf '127.0.0.1 mailbox-ci.test\n' | sudo tee -a /etc/hosts >/dev/null
+          sudo openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj /CN=mailbox-ci.test -addext subjectAltName=DNS:mailbox-ci.test \
+            -addext basicConstraints=critical,CA:TRUE \
+            -keyout /etc/nginx/mailbox-ci.key -out /etc/nginx/mailbox-ci.crt
+          sudo install -m 0644 /etc/nginx/mailbox-ci.crt /usr/local/share/ca-certificates/mailbox-ci.crt
+          sudo update-ca-certificates
+          sudo systemctl start nginx
+          sudo docker compose version
+      - name: Execute real installer and verify failure recovery
+        run: python deploy/ci_setup_integration.py ${{ matrix.scenario }}
+      - name: Safe failure diagnostics
+        if: failure()
+        run: |
+          sudo nginx -t
+          sudo docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
+          sudo systemctl status nginx --no-pager || true
   browser-auth:
     runs-on: ubuntu-24.04
     defaults:
