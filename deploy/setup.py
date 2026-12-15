@@ -471,18 +471,35 @@ def main():
             else:
                 raise Stop("HTTPS応答の確認に失敗: "+endpoint)
     install_nginx(changes,files,verify)
-    print("WebUI:",origin+"/mailbox/")
-    print("閲覧ユーザー:",user)
-    if local_ntfy:
-        print("ntfyアプリ: サーバー",origin,"トピック mailbox-events、ユーザー",reader)
+    print("\n=== サーバーのセットアップ完了 ===")
+    print("\n1. Web画面を確認する")
+    print("   スマホまたはPCで次のURLを開いてログインしてください。")
+    print("   URL:",origin+"/mailbox/")
+    print("   ユーザー名:",user)
+    print("   パスワード: 閲覧用に設定したもの")
+    step=2
     if keep or local_ntfy:
-        print("スマホでntfyを購読したら試験通知を送信:")
-        print("cd",DEPLOY)
-        print("sudo docker compose -p mailbox-monitor exec -T mailbox python -m mailbox_monitor.test_notification")
-        print("スマホに届けばOK。")
-    print("カメラ送信先:",origin+"/mailbox/api/v1/captures")
-    print("デバイストークンは deploy/.env の DEVICE_TOKEN（秘密情報）")
-    print("次はカメラ設定: firmware/README.md")
+        print("\n2. スマホで通知を受け取る")
+        if local_ntfy:
+            print("   ntfyアプリを開き、以下の内容で購読してください。")
+            print("   サーバー:",origin)
+            print("   トピック: mailbox-events")
+            print("   ユーザー名:",reader)
+            print("   パスワード: ntfy購読用に設定したもの")
+        else:
+            print("   既存のntfyサーバー・購読設定を使用してください。")
+        print("\n   購読できたら、このサーバーで次の2行を実行してください。")
+        print("   cd",DEPLOY)
+        print("   sudo docker compose exec -T mailbox python -m mailbox_monitor.test_notification")
+        print("   スマホに試験通知が届けばOKです。")
+        step=3
+    print(f"\n{step}. カメラを設定する")
+    print("   Windows PCでカメラ設定マニュアルに従って書き込んでください。")
+    print("   https://github.com/bleach31/mailbox-monitor/tree/main/firmware")
+    print("   カメラ送信先:",origin+"/mailbox/api/v1/captures")
+    print("   デバイストークン: 次のコマンドで確認できます（他人に公開しないでください）。")
+    print("   grep '^DEVICE_TOKEN='",DEPLOY/".env")
+    print("   最初の写真がWeb画面に表示されればOKです。")
 
 if __name__=="__main__":
     try:
