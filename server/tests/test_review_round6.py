@@ -7,30 +7,18 @@ from mailbox_monitor.auth import ViewerSessions
 
 def now():return datetime(2026,12,16,8,tzinfo=JST)
 
-def test_migration_preserves_legacy_data(tmp_path):
+def test_unversioned_legacy_data_is_not_modified(tmp_path):
     path=tmp_path/"db"
     with sqlite3.connect(path) as db:
-        db.execute("CREATE TABLE capture(slot TEXT PRIMARY KEY, received TEXT NOT NULL,digest TEXT NOT NULL,jpeg BLOB,battery INTEGER,rssi INTEGER,occupancy TEXT NOT NULL,reason TEXT NOT NULL)")
-        db.execute("INSERT INTO capture VALUES(?,?,?,?,?,?,?,?)",(now().isoformat(),now().isoformat(),"digest",b"jpeg",None,None,"OCCUPIED","old"))
-    s=Store(path,now())
-    assert s.image(now().isoformat(),now())==b"jpeg"
-    with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0]==SCHEMA_VERSION
-        assert db.execute("SELECT detector_revision FROM capture").fetchone()[0]=="legacy"
-    Store(path)
-    assert s.image(now().isoformat(),now())==b"jpeg"
-
-def test_failed_migration_rolls_back_ddl(tmp_path):
-    path=tmp_path/"db"
-    with sqlite3.connect(path) as db:
-        # Deliberately invalid preexisting state schema causes final insert to fail.
-        db.execute("CREATE TABLE state(id INTEGER PRIMARY KEY)")
-    with pytest.raises(sqlite3.OperationalError):
+        db.execute("CREATE TABLE capture(slot TEXT PRIMARY KEY, jpeg BLOB)")
+        db.execute("INSERT INTO capture VALUES(?,?)",(now().isoformat(),b"jpeg"))
+    with pytest.raises(RuntimeError,match="unsupported pre-release"):
         Store(path,now())
     with sqlite3.connect(path) as db:
         assert db.execute("PRAGMA user_version").fetchone()[0]==0
-        assert db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()==[("state",)]
-        assert [r[1] for r in db.execute("PRAGMA table_info(state)")]==["id"]
+        assert db.execute("SELECT jpeg FROM capture").fetchone()[0]==b"jpeg"
+        assert db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()==[("capture",)]
+
 
 def test_future_schema_refused(tmp_path):
     path=tmp_path/"db"
