@@ -1,6 +1,6 @@
 # 導入ガイド
 
-Linuxサーバー、Windows PC、Timer Camera F、2.4GHz Wi-Fi、スマホを用意する。
+Linuxサーバー、Windows PC（VS Code + PlatformIO IDE）、Timer Camera F、2.4GHz Wi-Fi、スマホを用意する。
 
 ## 1. サーバーを設定
 
@@ -10,7 +10,7 @@ Linuxサーバー、Windows PC、Timer Camera F、2.4GHz Wi-Fi、スマホを用
 
 ## 2. カメラを書き込む
 
-[カメラ設定](../firmware/README.md) に従い、Wi-Fi、カメラ送信先、deploy/.env の DEVICE_TOKEN、CA証明書を設定してUSBで書き込む。
+[PlatformIOでカメラ設定・書き込み](../firmware/README.md) に従い、Wi-Fi、カメラ送信先、deploy/.env の DEVICE_TOKEN、CA証明書を設定してUSBで書き込む。
 
 ## 3. 最初の写真を確認
 
