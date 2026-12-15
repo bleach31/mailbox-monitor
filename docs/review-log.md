@@ -1,61 +1,57 @@
-# Critical review log
+# 批判的レビュー記録
 
-| Finding | Disposition |
+以下は各レビュー時点の記録。後続ラウンドで対応済みとなった項目も、経緯を残すため当時の状態で記載する。
+
+| 指摘 | 対応 |
 |---|---|
-| R06 monitoring started when staging server booted | Fixed: explicit persisted activation; enrollment tests |
-| Grace boundary accepted at same instant monitor marked missed | Fixed: half-open interval |
-| Out-of-order capture could replace latest state | Fixed: stale rejection |
-| Expired image could remain readable until cleanup | Fixed: read-time expiry; logical deletion and secure_delete |
-| RTC programming failure could permanently power off | Mitigated in code with ESP deep sleep + latch hold; physical gate |
-| Valid RTC skipped actual NTP sync wait | Fixed: bounded sync wait |
-| Basic authentication lacked explicit logout and expiry | Replaced by revocable opaque sessions |
-| Browser sibling path mistaken for security boundary | Documented: dedicated origin or explicit shared-origin trust required |
-| UI and notifier coupled to HTTP root | Extracted dedicated modules |
-| Credential rotation left existing sessions usable | Fixed: credential-derived session token digest |
-| Uncalibrated image detector | Intentionally UNKNOWN; real-image classification remains blocked |
-| Battery percentage and low battery alert | Pending measured voltage curve |
-| Device firmware still mixes hardware and orchestration | Further decomposition and host-side fault injection planned |
-| Outbox external exactly-once impossible | At-least-once semantics; duplicates possible; further retry policy tests needed |
-| Dependencies and image decoder security | Dependency vulnerability scan and patch review before production |
-| Proxy rate limits and TLS deployment | Not verified; production HOLD |
+| R06 ステージングサーバー起動時に監視開始 | 明示的な開始時刻の永続化・テスト |
+| 受信期限と未着判定の境界が重なる | 半開区間に変更 |
+| 順序の古い画像が最新状態を上書き | 古い枠を拒否 |
+| 保持期限を過ぎても削除まで画像閲覧可能 | 閲覧時の期限確認、論理削除、secure_delete |
+| RTC設定失敗で復帰不能となり得る | ESP深い休止とラッチ保持。実機確認が必要 |
+| 有効RTC時に実際のNTP同期待ちを省略 | 時間制限付き同期待ち |
+| Basic認証に明示的ログアウト・期限がない | 失効可能な不透明セッションへ変更 |
+| 兄弟パスをブラウザーのセキュリティ境界と誤認 | 専用オリジンまたは共用サービスへの明示的信頼が必要 |
+| UI・通知がHTTP構成ルートと密結合 | 専用モジュールに分離 |
+| 認証情報変更後も既存セッション利用可能 | 認証情報に基づくセッショントークンダイジェスト |
+| 認識未校正 | 意図的にUNKNOWN。実画像分類は未検証 |
+| 電池残量・低下警告 | 実測カーブ待ち |
+| ファームウェアにハードウェアと制御が混在 | 分離・ホスト異常注入を計画 |
+| 外部Outboxの厳密なExactly Onceは不可能 | At-least-once。重複可能。再試行テストを追加予定 |
+| 依存関係・画像デコーダーの安全性 | 公開前に脆弱性検査・修正レビュー |
+| プロキシ制限・TLS導入 | 未確認、本番HOLD |
 
-## Round 3
-- Firmware orchestration extracted into a portable cycle policy and ESP32 adapter; tests exercise failed RTC, unscheduled boot, missing configuration, Wi-Fi failure, clock write failure and deadline startup failure. Runtime watchdog and physical power behavior still need hardware validation.
-- Notification retry uses persisted per-row exponential backoff (60 s to 1 h); a failed row does not block later eligible events. Notifications can therefore arrive out of order; event timestamps remain explicit. Acknowledgement is at least once, not exactly once.
-- Python dependency vulnerability audit added to CI; ESP32 dependency review remains open.
+## 第3ラウンド
 
-- First strict pip-audit failed on Pillow 11.3.0 and Starlette 0.46.2. Update Pillow to 13.0.0 and FastAPI to 0.166.0 with explicit Starlette >=1.3.1,<2. Re-run the audit and all compatibility tests; no advisory suppressions. Dependency resolution/lockfile remains a follow-up.
+- ファームウェアの制御を移植可能なサイクルポリシーとESP32アダプターに分離。RTC障害、枠外起動、設定不足、Wi-Fi障害、時計書き込み障害、ウォッチドッグ開始障害を試験。実際の電源挙動・ウォッチドッグは実機確認が必要。
+- 通知再試行は行単位の指数バックオフ（60秒〜1時間）を永続化。失敗行が後続の送信可能な行を阻害しない。配送順序が前後する可能性があるため、イベント時刻を明示する。At-least-onceでありExactly Onceではない。
+- Python依存関係の脆弱性監査をCIへ追加。ESP32の依存関係レビューは未完了。
+- 初回の厳格なpip-auditでPillow 11.3.0とStarlette 0.46.2に指摘。Pillow 13.0.0、FastAPI 0.166.0、Starlette >=1.3.1,<2へ更新。除外設定を使わず監査・互換性テストを再実行する。依存解決・ロックファイルは後続課題。
 
-## Round 4
-- Added an opt-in reference detector, explicit calibration data and synthetic sequence tests. Default remains UNKNOWN. Actual accuracy and threshold approval are deferred until real images. Prior known frame and notification transition are evaluated in the same transaction; duplicate uploads do not invoke detection.
+## 第4ラウンド
 
-- Added independent ntfy deployment, deny-all access, publisher/reader ACL procedure, non-root loopback service, reverse-proxy example, rollback/backup and calibration mount. Real proxy/ACL checks remain pending; image tag is a candidate pinned version, not yet container-verified.
+- 有効化を明示する基準画像認識、校正データ、合成画像シーケンステストを追加。初期値はUNKNOWN。精度・閾値の承認は実画像取得後。前回正常画像と通知遷移を同じトランザクションで評価し、重複受信で再認識しない。
+- 独立したntfy構成、デフォルト拒否、送信・購読ACL手順、非rootループバックサービス、リバースプロキシ例、ロールバック・バックアップ、校正マウントを追加。当時は実プロキシ・ACL未確認、イメージタグはコンテナ未検証の候補。
+- 電池推定に任意の単調増加電圧カーブを導入。初期値は生電圧のみ。20%以下で警告、30%以上で再有効化。ヒステリシスは再起動後も保持。例示カーブは合成値であり、承認に実測が必要。
+- オフラインのラベル付きシーケンス評価と、合成CI認証情報による実ntfyコンテナACL試験を追加。実郵便物画像・ホスト設定は不要。
+- デコーダーをJPEG専用に限定。監視トランザクションロック内で受信期限を再確認し、遅延デコードによる不正な復帰を防止。転送Host・schemeに依存しない /mailbox の相対リダイレクトと境界試験を追加。
+- 旧CIのArduino 2.0.17 / ESP-IDF 4.4.7から公式PlatformIO 8.0.0（Arduino 3.3.12 / IDF 5.5.5）へ移行。新しいArduinoメジャー版への移行より低リスクと判断。ビルド・実機互換性は検証が必要であり、ネイティブの脆弱性がないことは保証しない。参考：[PlatformIOリリース](https://github.com/platformio/platform-espressif32/releases/tag/v8.0.0)、[ESP-IDFバージョン](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/versions.html)。
+- 非root・読み取り専用サーバーコンテナの起動試験（認証、再起動後のセッション保持・ログアウト）と、パラメトリックなTimer Camera F壁面ホルダー、STL生成ジョブを追加。嵌合・テープ・ラッチ強度は実機受入項目。
 
-- Battery estimate now uses an optional explicit monotonic voltage curve; default remains raw voltage only. Low battery alert at <=20%, rearm at >=30%; hysteresis survives restart. Example curve is synthetic; approval requires actual battery measurements.
+## 第5ラウンド — be37664の反例
 
-- Added offline labelled-sequence evaluation and an actual ntfy container ACL smoke test with synthetic CI credentials. No real mailbox images or host configuration required.
+- R08：運用開始前のOCCUPIED画像で通知が発生し、最初の運用中投函通知が抑止された。全撮影通知を運用開始条件で制限し、最初の運用撮影前に比較状態をUNKNOWNに戻す。開始前画像は閲覧可能。
+- R06：サーバー停止後、監視処理より先に画像が届くと2枠未着を見逃した。復帰画像を登録する前に期限切れ枠をアトミックに評価し、既知の途絶を重複記録せず途絶・復帰を記録する。
+- R12：送信失敗が続いたOutbox行が1年保持期限の対象外だった。未送信を含む全通知を期限対象とする。1年を超えた通知は送信しないというトレードオフ。比較用画像にも閲覧時30日期限を適用。
+- 回帰試験：開始前・未来の運用開始、最初の投函、監視前の復帰、1枠未着、期限切れ未送信通知。
+- R07/R08：基準画像・閾値変更後に旧校正画像・最終正常判定を再利用した。元の設定へ戻しても古い証拠を使用し得た。各撮影に認識リビジョンを永続化し、変更ごとに状態・比較基準をリセット。A→B→Aを含む試験。最初の校正済みUNKNOWNを1回通知し、未校正の試験運転は通知しない。新基準では意図的に新しい投函通知が発生し得る。
+- R02/R05：不正BCD値0x1aを20分として受理し、撮影時刻がずれる可能性。変換前の生フィールド検証、UTC書き込み後+2秒以内の読み戻し、未対応年の拒否を追加。ホスト側コーデック試験で不正フィールドを確認。BM8563の予約ビット・読み戻しは実機確認対象。
+- CAD静的レビュー：レール内側12.45 mmから爪8.2 mmを外すには4.25 mm以上の横変位が必要。自由片持ち長約27 mm、一次近似の表面ひずみ約1.6%。PETG疲労余裕を保証しない。爪・根元の鋭い遷移、積層方向により耐久性は不確か。Rev.Aを試作扱いとし、爪形状確定前に着脱反復を確認する。外形上のレンズクリアランスは光学・機械検証ではない。全画角・抜き取り空間を確認し、嵌合試験前に機械形状を変更しない。
 
-- Tightened image decoder to JPEG-only dispatch, rechecked slot deadline under the monitoring transaction lock (late decode cannot produce a spurious recovery), and used a relative redirect for /mailbox without relying on forwarded Host/scheme. Added boundary test.
+## 第6ラウンド
 
-- Previous firmware CI resolved Arduino 2.0.17 / ESP-IDF 4.4.7, an old branch. Migrate to official PlatformIO 8.0.0 with Arduino 3.3.12/IDF 5.5.5 as a lower-risk upgrade than a new Arduino major version. Build and physical compatibility must be verified; this does not establish absence of native advisories. Sources: https://github.com/platformio/platform-espressif32/releases/tag/v8.0.0 and https://docs.espressif.com/projects/esp-idf/en/latest/esp32/versions.html.
-
-- Added a non-root read-only server container runtime smoke test (authorization, session persistence and logout after restart) and parametric Timer Camera F wall holder with STL export job. Physical fit, tape and latch strength remain hardware acceptance items.
-
-## Round 5 — counterexamples on be37664
-- R08: an OCCUPIED staging capture previously queued a notification and suppressed the first operational arrival. Gate all capture notifications on enrollment; reset operational comparison to UNKNOWN before first active capture. The staging image is still viewable.
-- R06: after a server outage, capture ingestion before the monitor tick hid two missed slots. Evaluate preceding expired slots atomically before inserting the recovered capture, recording offline and recovery without duplicating an already-known outage.
-- R12: indefinitely failed outbox rows escaped one-year retention. Apply retention to all notification records (including unsent); explicit tradeoff: an event older than one year is not delivered. Prior image comparison also respects 30-day age at read time.
-- Regression tests: pre-enrollment, future enrollment, first arrival, recovery-before-monitor, one miss and expired unsent notification.
-
-- R07/R08: switching reference/thresholds previously reused the prior occupied image and last-known state from the old calibration; switching back could reuse older evidence. Persist detector revision on every capture, reset state/compare baseline on each revision boundary, add tests including A→B→A. First calibrated UNKNOWN is now notified once; disabled commissioning remains quiet. A new baseline can deliberately produce a fresh arrival alert.
-
-- R02/R05: malformed RTC BCD such as 0x1a (previously accepted as minute 20) could shift scheduling; validate raw fields before conversion. After writing UTC, read back the clock with a bounded +2 s tolerance; reject unsupported years rather than silently wrap. Host codec tests cover corrupt fields. Actual BM8563 reserved-bit behavior and clock readback are still hardware gates.
-- CAD static review: latch tip must move at least 4.25 mm laterally to clear the nominal rail interior (12.45−8.2 mm), with ~27 mm free cantilever length. A first-order cantilever strain estimate is ~1.6%, not a verified PETG fatigue margin. The sharp hook/root transitions and print orientation make mechanical life uncertain. Retain Rev A as experimental, require repeated removal test before finalizing hook engagement. Lens clearance by bounding geometry is not an optical or mechanical validation; verify full field of view and withdrawal clearance. No mechanical change without a fit test.
-
-## Round 6
-- R02/R05: deadline stopped before Wi-Fi cleanup/RTC programming, and asynchronous deadline read mutable RTC alarm state. Keep watchdog through cleanup; deadline path uses a pre-armed monotonic sleep plan, holds power unconditionally, and arbitrates terminal sleep with one atomic owner. This is a conservative fallback, not proof that ESP32/RTC electrical behavior is correct. Hardware timing still required.
-- R02/R04: an invalid RTC plus a plausible retained ESP system epoch could allow a capture and RTC write without a successful synchronization. Require either validated RTC or observed SNTP completion; stop SNTP before selecting slot/committing UTC. Host tests cover invalid RTC with failed sync or Wi-Fi. NTP is not authenticated; an incorrect network clock remains a documented trust/availability risk.
-
-- R11/R12: SQLite executescript committed the initialization transaction before migrations, leaving partially migrated schemas on failure. Execute static DDL individually, use user_version and reject future schemas. Regression tests exercise legacy preservation and DDL rollback after deliberately invalid state schema.
-- R09/R11: rotating credentials A→B→A previously revived old sessions. Persist a credential-generation fingerprint, purge sessions transactionally when credentials change, and reject sessions from a stale configuration. Existing pre-generation sessions are intentionally revoked once on upgrade. A rollback of the entire DB backup can still restore historical sessions; rotate credentials after restoration.
-- R06/R08: a slow ntfy request delayed monitoring and retention. Run delivery independently and cap Uvicorn concurrency to 32; reverse proxy limits remain mandatory. Not a complete DoS defense.
+- R02/R05：Wi-Fi後処理・RTC設定前にウォッチドッグを停止しており、期限コールバックが変更中のRTC状態を参照した。後処理までウォッチドッグを維持し、強制休止では事前確定した単調時間の休止計画を使って電源保持。休止実行権をアトミックに一元化する。保守的な復旧策でありESP32・RTCの電気的挙動を保証しない。実機タイミング確認が必要。
+- R02/R04：RTC無効でもESP側に妥当そうな時刻が残っていると同期成功なしで撮影・RTC書き込みが可能だった。検証済みRTCまたは確認済みSNTP完了を必須とし、枠決定・UTC確定前にSNTPを停止する。RTC無効・同期失敗・Wi-Fi失敗をホスト試験。NTPは認証されず、不正なネットワーク時刻は信頼性・可用性リスクとして残る。
+- R11/R12：SQLite executescriptが移行前に初期化トランザクションを確定し、失敗時に中途半端なスキーマが残った。静的DDLを個別実行し、user_versionで未対応の新スキーマを拒否。旧データ保持と不正stateスキーマによるDDLロールバックを試験。
+- R09/R11：認証情報A→B→Aで旧セッションが復活した。認証情報世代のフィンガープリントを永続化し、変更時はトランザクション内でセッション削除、古い設定のセッションを拒否。世代管理導入時に既存セッションを一度失効させる。DB全体の過去バックアップを復元すると古いセッションが戻る可能性があるため、復元後は認証情報を変更する。
+- R06/R08：遅いntfy通信が監視・保持期限処理を遅らせた。配送処理を独立させ、Uvicorn同時処理を32に制限。プロキシの制限は必要で、完全なDoS対策ではない。
