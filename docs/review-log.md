@@ -1,0 +1,20 @@
+# Critical review log
+
+| Finding | Disposition |
+|---|---|
+| R06 monitoring started when staging server booted | Fixed: explicit persisted activation; enrollment tests |
+| Grace boundary accepted at same instant monitor marked missed | Fixed: half-open interval |
+| Out-of-order capture could replace latest state | Fixed: stale rejection |
+| Expired image could remain readable until cleanup | Fixed: read-time expiry; logical deletion and secure_delete |
+| RTC programming failure could permanently power off | Mitigated in code with ESP deep sleep + latch hold; physical gate |
+| Valid RTC skipped actual NTP sync wait | Fixed: bounded sync wait |
+| Basic authentication lacked explicit logout and expiry | Replaced by revocable opaque sessions |
+| Browser sibling path mistaken for security boundary | Documented: dedicated origin or explicit shared-origin trust required |
+| UI and notifier coupled to HTTP root | Extracted dedicated modules |
+| Credential rotation left existing sessions usable | Fixed: credential-derived session token digest |
+| Uncalibrated image detector | Intentionally UNKNOWN; real-image classification remains blocked |
+| Battery percentage and low battery alert | Pending measured voltage curve |
+| Device firmware still mixes hardware and orchestration | Further decomposition and host-side fault injection planned |
+| Outbox external exactly-once impossible | At-least-once semantics; duplicates possible; further retry policy tests needed |
+| Dependencies and image decoder security | Dependency vulnerability scan and patch review before production |
+| Proxy rate limits and TLS deployment | Not verified; production HOLD |

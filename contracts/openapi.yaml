@@ -1,0 +1,61 @@
+openapi: 3.0.3
+info:
+  title: Mailbox device API
+  version: 1.0.0
+servers:
+  - url: /mailbox
+paths:
+  /api/v1/captures:
+    post:
+      summary: Submit a JPEG for a scheduled JST capture slot
+      description: >
+        Single enrolled device. Canonical JST timestamps must match the scheduled
+        hours 08, 10, 12, 14, 16, 18, 20, 21, minute and second zero.
+        Accepted only from the slot start (inclusive) until five minutes later
+        (exclusive), based on server time. Retries must reuse the exact JPEG.
+        Metadata of the first accepted request is authoritative.
+      security:
+        - deviceToken: []
+      parameters:
+        - in: header
+          name: X-Capture-Slot
+          required: true
+          schema:
+            type: string
+            format: date-time
+          example: "2026-12-16T08:00:00+09:00"
+        - in: header
+          name: X-Battery-Mv
+          schema: {type: integer, minimum: 0, maximum: 6000}
+        - in: header
+          name: X-Rssi
+          schema: {type: integer, minimum: -127, maximum: 0}
+      requestBody:
+        required: true
+        description: JPEG, max 524288 bytes and 3145728 pixels.
+        content:
+          image/jpeg:
+            schema: {type: string, format: binary}
+      responses:
+        '200':
+          description: Stored or identical JPEG already accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [accepted, duplicate]
+        '401': {description: Missing or invalid device token}
+        '408': {description: Upload body deadline exceeded}
+        '409': {description: Conflicting or stale slot}
+        '413': {description: Image too large}
+        '415': {description: JPEG media type required}
+        '422': {description: Invalid JPEG, slot or telemetry}
+components:
+  securitySchemes:
+    deviceToken:
+      type: http
+      scheme: bearer
