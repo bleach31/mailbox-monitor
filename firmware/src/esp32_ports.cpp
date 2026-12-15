@@ -21,7 +21,7 @@
 
 namespace {
 constexpr int HOLD=33, RTC=0x51, BAT=38;
-constexpr int JST_SECONDS=9*3600, GRACE_SECONDS=300;
+constexpr int JST_SECONDS=9*3600;
 constexpr uint32_t BUDGET_MS=mailbox::active_budget_ms;
 constexpr int MAX_JPEG=512*1024;
 uint64_t fallback_us=900ULL*1000000ULL;
@@ -118,9 +118,7 @@ void stop_deadline(){
 }
 bool valid_slot(time_t now,char* slot,size_t size){
   time_t local=now+JST_SECONDS;tm t{};gmtime_r(&local,&t);
-  bool scheduled=false;
-  for(int h:mailbox::hours) if(t.tm_hour==h) scheduled=true;
-  if(!scheduled||t.tm_min*60+t.tm_sec>=GRACE_SECONDS) return false;
+  if(!mailbox::scheduled_second(t.tm_hour*3600+t.tm_min*60+t.tm_sec)) return false;
   t.tm_min=0;t.tm_sec=0;
   char date[32];strftime(date,sizeof(date),"%Y-%m-%dT%H:%M:%S",&t);
   snprintf(slot,size,"%s+09:00",date);

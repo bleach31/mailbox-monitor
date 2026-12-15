@@ -9,12 +9,12 @@ from mailbox_monitor.imaging import validate_jpeg
 from datetime import datetime
 
 def image(boxes=(), dark=False, size=(160,120)):
-    im=Image.new("RGB",size,0 if dark else 75)
+    im=Image.new("RGB",size,(0,0,0) if dark else (75,75,75))
     d=ImageDraw.Draw(im)
     if not dark:
-        d.rectangle((0,0,size[0]-1,25),fill=110)
+        d.rectangle((0,0,size[0]-1,25),fill=(110,110,110))
         for box in boxes:
-            d.rectangle(box,fill=220)
+            d.rectangle(box,fill=(220,220,220))
     out=BytesIO()
     im.save(out,"JPEG",quality=95)
     return out.getvalue()

@@ -48,3 +48,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -f deploy/Dockerfile -t mailbox-monitor:ci .
+      - run: docker compose --env-file deploy/ntfy/.env.example -f deploy/ntfy/compose.yaml config -q
+      - run: docker pull binwiederhier/ntfy:v2.38.4
+      - run: docker run --rm binwiederhier/ntfy:v2.38.4 --version
