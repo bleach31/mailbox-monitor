@@ -40,3 +40,9 @@
 - Previous firmware CI resolved Arduino 2.0.17 / ESP-IDF 4.4.7, an old branch. Migrate to official PlatformIO 8.0.0 with Arduino 3.3.12/IDF 5.5.5 as a lower-risk upgrade than a new Arduino major version. Build and physical compatibility must be verified; this does not establish absence of native advisories. Sources: https://github.com/platformio/platform-espressif32/releases/tag/v8.0.0 and https://docs.espressif.com/projects/esp-idf/en/latest/esp32/versions.html.
 
 - Added a non-root read-only server container runtime smoke test (authorization, session persistence and logout after restart) and parametric Timer Camera F wall holder with STL export job. Physical fit, tape and latch strength remain hardware acceptance items.
+
+## Round 5 — counterexamples on be37664
+- R08: an OCCUPIED staging capture previously queued a notification and suppressed the first operational arrival. Gate all capture notifications on enrollment; reset operational comparison to UNKNOWN before first active capture. The staging image is still viewable.
+- R06: after a server outage, capture ingestion before the monitor tick hid two missed slots. Evaluate preceding expired slots atomically before inserting the recovered capture, recording offline and recovery without duplicating an already-known outage.
+- R12: indefinitely failed outbox rows escaped one-year retention. Apply retention to all notification records (including unsent); explicit tradeoff: an event older than one year is not delivered. Prior image comparison also respects 30-day age at read time.
+- Regression tests: pre-enrollment, future enrollment, first arrival, recovery-before-monitor, one miss and expired unsent notification.

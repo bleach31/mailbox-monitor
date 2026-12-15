@@ -68,7 +68,11 @@ class Store:
             latest = db.execute("SELECT max(slot) FROM capture").fetchone()[0]
             if latest is not None and latest > key:
                 return "stale"
-            prior = db.execute("SELECT occupancy,jpeg FROM capture WHERE occupancy!='UNKNOWN' ORDER BY slot DESC LIMIT 1").fetchone()
+            state = db.execute("SELECT activated FROM state WHERE id=1").fetchone()
+            # Staging captures may be viewed but must never establish an operational baseline.
+            cutoff = state["activated"] if state["activated"] and key >= state["activated"] else ""
+            prior = db.execute("SELECT occupancy,jpeg FROM capture WHERE occupancy!='UNKNOWN' AND slot>=? AND slot>=? ORDER BY slot DESC LIMIT 1",
+                               (cutoff,slot_key(now-timedelta(days=30)))).fetchone()
             previous = prior["jpeg"] if prior and prior["occupancy"]=="OCCUPIED" else None
             result = detector(jpeg, previous)
             return self._ingest(db,slot,now,digest,jpeg,battery,rssi,result.occupancy,result.reason,result.added)
@@ -86,19 +90,31 @@ class Store:
         latest = db.execute("SELECT max(slot) FROM capture").fetchone()[0]
         if latest is not None and latest > key:
             return "stale"
-        known, event = transition(state["occupancy"], state["last_known"], occupancy, added)
+        active = bool(state["activated"] and key >= state["activated"])
+        prior_active = db.execute("SELECT max(slot) FROM capture WHERE slot>=?", (state["activated"],)).fetchone()[0] if active else None
+        previous, last_known = state["occupancy"], state["last_known"]
+        if active and prior_active is None:
+            previous = last_known = "UNKNOWN"
+        known, event = transition(previous, last_known, occupancy, added)
+        # A server restart or delayed monitor tick must not hide a completed outage.
+        # Evaluate previous slots before the new capture is visible.
+        missed_health, due = health_at(now, datetime.fromisoformat(state["activated"]),
+                            datetime.fromisoformat(prior_active) if prior_active else None) if active else ("UNKNOWN",None)
+        was_offline = active and (state["health"]=="OFFLINE" or missed_health=="OFFLINE")
+        if active and missed_health=="OFFLINE" and state["health"]!="OFFLINE":
+            self.enqueue(db,"offline",slot_key(due))
         db.execute("INSERT INTO capture VALUES(?,?,?,?,?,?,?,?)",
                    (key, slot_key(now), digest, jpeg, battery, rssi, occupancy, reason))
         db.execute("UPDATE state SET occupancy=?,last_known=? WHERE id=1", (occupancy, known))
-        if event:
+        if active and event:
             self.enqueue(db, event, key)
-        if state["activated"] and key >= state["activated"]:
+        if active:
             if self.battery_curve:
                 health, alert = low_battery_state(state["battery_health"],self.battery_curve.estimate(battery))
                 db.execute("UPDATE state SET battery_health=? WHERE id=1",(health,))
                 if alert:
                     self.enqueue(db,"low_battery",key)
-            if state["health"] == "OFFLINE":
+            if was_offline:
                 self.enqueue(db, "recovered", key)
             db.execute("UPDATE state SET health='NORMAL' WHERE id=1")
         return "accepted"
@@ -195,5 +211,5 @@ class Store:
         with self.tx() as db:
             db.execute("UPDATE capture SET jpeg=NULL WHERE slot<? AND jpeg IS NOT NULL", (slot_key(now-timedelta(days=30)),))
             db.execute("DELETE FROM capture WHERE slot<?", (slot_key(now-timedelta(days=365)),))
-            db.execute("DELETE FROM outbox WHERE sent=1 AND slot<?", (slot_key(now-timedelta(days=365)),))
+            db.execute("DELETE FROM outbox WHERE slot<?", (slot_key(now-timedelta(days=365)),))
             db.execute("DELETE FROM viewer_session WHERE expires<=?", (slot_key(now),))
