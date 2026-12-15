@@ -26,7 +26,7 @@ jobs:
           python-version: '3.12'
       - run: python deploy/test_setup.py
   browser-auth:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: server
