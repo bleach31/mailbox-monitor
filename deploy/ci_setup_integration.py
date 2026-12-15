@@ -155,8 +155,14 @@ def real_container_notification(values):
     cid=setup.compose("ps","-q","mailbox",capture=True).strip()
     info=json.loads(setup.run("sudo","docker","inspect",cid,capture=True))[0]
     gateway=next(iter(info["NetworkSettings"]["Networks"].values()))["Gateway"]
-    setup.compose("exec","-T","-u","0","mailbox","sh","-c",
-                  'printf "%s %s\\n" "$1" "$2" >> /etc/hosts',"sh",gateway,HOST)
+    # Docker mounts /etc/hosts read-only for a read_only container. In the
+    # disposable runner only, add the fixture hostname to Docker's host-side
+    # file; keep the application non-root and its filesystem read-only.
+    hosts_path=info["HostsPath"]
+    assert hosts_path.startswith("/") and hosts_path.endswith("/hosts")
+    setup.run("sudo","tee","-a",hosts_path,capture=True,data=f"\n{gateway} {HOST}\n")
+    setup.compose("exec","-T","mailbox","python","-c",
+                  "import socket,sys; assert socket.gethostbyname(sys.argv[1])==sys.argv[2]",HOST,gateway)
     cert=setup.run("sudo","cat","/etc/nginx/mailbox-ci.crt",capture=True)
     setup.compose("exec","-T","mailbox","sh","-c","cat > /tmp/mailbox-ci-ca.pem",data=cert)
     setup.compose("exec","-T","-e","SSL_CERT_FILE=/tmp/mailbox-ci-ca.pem",
