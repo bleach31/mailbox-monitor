@@ -21,6 +21,12 @@ class Store:
             CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY, event TEXT NOT NULL,
               slot TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0, UNIQUE(event,slot));
             """)
+            # Upgrade the original PoC database without discarding queued events.
+            columns = {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}
+            if "attempts" not in columns:
+                db.execute("ALTER TABLE outbox ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
+            if "next_attempt" not in columns:
+                db.execute("ALTER TABLE outbox ADD COLUMN next_attempt TEXT")
             db.execute("INSERT OR IGNORE INTO state VALUES(1,?,?,?,?)",
                        (slot_key(activated) if activated is not None else "", "UNKNOWN", "UNKNOWN", "UNKNOWN"))
             # First explicit enrollment enables an existing staging database.
@@ -112,10 +118,25 @@ class Store:
                              (key, slot_key(now-timedelta(days=30)))).fetchone()
             return row[0] if row else None
 
-    def pending(self):
+    def pending(self, now=None):
         with self.tx() as db:
-            row = db.execute("SELECT * FROM outbox WHERE sent=0 ORDER BY id LIMIT 1").fetchone()
+            if now is None:
+                row = db.execute("SELECT * FROM outbox WHERE sent=0 ORDER BY id LIMIT 1").fetchone()
+            else:
+                row = db.execute(
+                    "SELECT * FROM outbox WHERE sent=0 AND (next_attempt IS NULL OR next_attempt<=?) ORDER BY id LIMIT 1",
+                    (slot_key(now),)).fetchone()
             return dict(row) if row else None
+
+    def defer(self, item_id, now):
+        with self.tx() as db:
+            row = db.execute("SELECT attempts FROM outbox WHERE id=? AND sent=0", (item_id,)).fetchone()
+            if row is None:
+                return
+            attempts = row["attempts"] + 1
+            seconds = min(3600, 60 * (2 ** min(attempts-1, 6)))
+            db.execute("UPDATE outbox SET attempts=?,next_attempt=? WHERE id=? AND sent=0",
+                       (attempts,slot_key(now+timedelta(seconds=seconds)),item_id))
 
     def mark_sent(self, item_id):
         with self.tx() as db:

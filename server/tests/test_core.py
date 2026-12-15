@@ -157,3 +157,33 @@ def test_credential_rotation_and_dashboard(tmp_path):
     assert "08:00" in response.text and "21:00" in response.text and "未着" in response.text
     assert client.get("/mailbox/?page=0").status_code == 400
     assert client.get("/mailbox/?page=2").status_code == 200
+
+
+def test_outbox_backoff_and_restart(tmp_path):
+    import pytest
+    from mailbox_monitor.delivery import deliver_one
+    path=tmp_path/"db"
+    store=Store(path,dt(8))
+    store.monitor(dt(10,5))
+    first=store.pending()
+    store.ingest(dt(12),dt(12),"digest",b"x",None,None,"UNKNOWN","test")
+    now=[dt(12)]
+    def fail(item):
+        raise OSError("offline")
+    with pytest.raises(OSError):
+        deliver_one(store,fail,lambda:now[0])
+    store=Store(path)
+    sent=[]
+    assert deliver_one(store,lambda item: sent.append(item["event"]),lambda:now[0])
+    assert sent==["recovered"]
+    assert not deliver_one(store,lambda item:None,lambda:now[0])
+    now[0]+=timedelta(seconds=60)
+    with pytest.raises(OSError):
+        deliver_one(store,fail,lambda:now[0])
+    assert store.pending()["attempts"]==2
+    now[0]+=timedelta(seconds=119)
+    assert not deliver_one(store,lambda item:None,lambda:now[0])
+    now[0]+=timedelta(seconds=1)
+    assert deliver_one(store,lambda item:sent.append(item["event"]),lambda:now[0])
+    assert sent==["recovered","offline"]
+    assert store.pending() is None

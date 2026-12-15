@@ -11,6 +11,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 from .application import CaptureService
+from .delivery import deliver_one
 from .auth import COOKIE, SESSION_TTL, ViewerSessions, same, validate_origin
 from .domain import parse_slot
 from .imaging import MAX_BYTES, detect, validate_jpeg
@@ -37,10 +38,7 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
                     log.warning("%s operation failed", label)
             if notify:
                 try:
-                    item = await run_in_threadpool(store.pending)
-                    if item:
-                        await run_in_threadpool(notify, item)
-                        await run_in_threadpool(store.mark_sent, item["id"])
+                    await run_in_threadpool(deliver_one, store, notify, clock)
                 except Exception:
                     log.warning("notification operation failed")
             await asyncio.sleep(60)

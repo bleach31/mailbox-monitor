@@ -18,3 +18,8 @@
 | Outbox external exactly-once impossible | At-least-once semantics; duplicates possible; further retry policy tests needed |
 | Dependencies and image decoder security | Dependency vulnerability scan and patch review before production |
 | Proxy rate limits and TLS deployment | Not verified; production HOLD |
+
+## Round 3
+- Firmware orchestration extracted into a portable cycle policy and ESP32 adapter; tests exercise failed RTC, unscheduled boot, missing configuration, Wi-Fi failure, clock write failure and deadline startup failure. Runtime watchdog and physical power behavior still need hardware validation.
+- Notification retry uses persisted per-row exponential backoff (60 s to 1 h); a failed row does not block later eligible events. Notifications can therefore arrive out of order; event timestamps remain explicit. Acknowledgement is at least once, not exactly once.
+- Python dependency vulnerability audit added to CI; ESP32 dependency review remains open.
