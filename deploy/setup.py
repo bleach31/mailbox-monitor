@@ -91,10 +91,6 @@ def save_env(path, raw, updates):
     new = env_text(raw, updates)
     if new == raw:
         return
-    if path.exists():
-        backup = path.with_name(".env.backup-" + secrets.token_hex(5))
-        with os.fdopen(os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-            f.write(raw)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".env.setup-")
     try:
         with os.fdopen(fd, "w") as f:
@@ -471,13 +467,13 @@ def main():
     if local_ntfy:
         print("ntfyアプリ: サーバー",origin,"トピック mailbox-events、ユーザー",reader)
     if keep or local_ntfy:
-        print("スマホでntfyを購読した後、次のコマンドで実際のMailboxコンテナから試験通知を1回送ってください。")
+        print("スマホでntfyを購読したら試験通知を送信:")
         print("cd",DEPLOY)
         print("sudo docker compose -p mailbox-monitor exec -T mailbox python -m mailbox_monitor.test_notification")
-        print("スマホで受信するまでは通知の導入完了ではありません。")
+        print("スマホに届けばOK。")
     print("カメラ送信先:",origin+"/mailbox/api/v1/captures")
     print("デバイストークンは deploy/.env の DEVICE_TOKEN（秘密情報）")
-    print("監視開始・実画像の運用はカメラ受信・ログイン/ログアウト確認後に行ってください。")
+    print("次はカメラ設定: firmware/README.md")
 
 if __name__=="__main__":
     try:
