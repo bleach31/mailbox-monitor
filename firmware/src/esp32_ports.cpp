@@ -8,6 +8,7 @@
 #include <esp_timer.h>
 #include <driver/gpio.h>
 #include <esp_sntp.h>
+#include <atomic>
 #include <time.h>
 #include <sys/time.h>
 #include "schedule.h"
@@ -29,6 +30,9 @@ uint64_t fallback_us=900ULL*1000000ULL;
 bool rtc_armed=false;
 time_t wake_at=0;
 esp_timer_handle_t deadline_timer=nullptr;
+std::atomic<bool> sleep_claimed{false};
+uint32_t forced_sleep_seconds=900;
+uint32_t deadline_started_ms=0;
 
 uint8_t bcd(int n){return mailbox::bcd_encode(n);}
 int dec(uint8_t n){return mailbox::bcd_decode(n);}
@@ -94,14 +98,10 @@ bool arm_next(time_t now){
          read_reg(1,&status,1)&&(status&2);
   return rtc_armed;
 }
-void sleep_now(){
-  // If RTC programming failed, releasing the latch could turn the device off
-  // permanently. Hold power in ESP deep sleep and retry instead.
-  uint64_t delay_us=fallback_us;
-  const time_t now=time(nullptr);
-  if(wake_at && now>0 && wake_at>now) delay_us=uint64_t(wake_at-now)*1000000ULL;
+void enter_sleep(uint64_t delay_us,bool release){
+  // Only the winning path may change the latch or sleep configuration.
   esp_sleep_enable_timer_wakeup(delay_us);
-  if(rtc_armed){
+  if(release){
     digitalWrite(HOLD,LOW);
   }else{
     digitalWrite(HOLD,HIGH);
@@ -110,8 +110,29 @@ void sleep_now(){
   }
   esp_deep_sleep_start();
 }
-void deadline(void*){sleep_now();}
+void sleep_now(){
+  if(sleep_claimed.exchange(true)){
+    // The deadline callback owns power; never compete with it.
+    for(;;) delay(10);
+  }
+  uint64_t delay_us=fallback_us;
+  const time_t now=time(nullptr);
+  if(wake_at && now>0 && wake_at>now) delay_us=uint64_t(wake_at-now)*1000000ULL;
+  enter_sleep(delay_us,rtc_armed);
+}
+void deadline(void*){
+  if(sleep_claimed.exchange(true)) return;
+  // RTC may be half-programmed, so the deadline must NEVER release power.
+  // Only use a monotonic snapshot made before arming this callback.
+  const uint32_t elapsed=(millis()-deadline_started_ms)/1000;
+  const uint32_t seconds=forced_sleep_seconds>elapsed ? forced_sleep_seconds-elapsed : 1;
+  enter_sleep(uint64_t(seconds)*1000000ULL,false);
+}
 bool start_deadline(){
+  // Capture a stable fallback before any concurrent deadline can fire.
+  const time_t now=time(nullptr);
+  forced_sleep_seconds=(wake_at>now && now>0) ? uint32_t(wake_at-now) : 900;
+  deadline_started_ms=millis();
   esp_timer_create_args_t args{};
   args.callback=deadline;args.name="capture_budget";
   return esp_timer_create(&args,&deadline_timer)==ESP_OK &&
@@ -191,11 +212,18 @@ bool Esp32Ports::connect(uint32_t start){
   while(WiFi.status()!=WL_CONNECTED&&remaining(start,22000)) delay(100);
   return WiFi.status()==WL_CONNECTED;
 }
-void Esp32Ports::synchronize(bool valid,uint32_t start){
+bool Esp32Ports::synchronize(bool valid,uint32_t start){
   configTime(0,0,"ntp.nict.jp","pool.ntp.org");
   const uint32_t sync_start=millis();
-  while(sntp_get_sync_status()!=SNTP_SYNC_STATUS_COMPLETED &&
-        millis()-sync_start<(valid?2000U:7000U) && remaining(start,15000)) delay(100);
+  bool synced=false;
+  do {
+    if(sntp_get_sync_status()==SNTP_SYNC_STATUS_COMPLETED){synced=true;break;}
+    if(millis()-sync_start>=(valid?2000U:7000U)||!remaining(start,15000)) break;
+    delay(100);
+  } while(true);
+  // Prevent a late asynchronous correction during slot selection or RTC commit.
+  sntp_stop();
+  return synced || valid;
 }
 time_t Esp32Ports::system_clock(){return time(nullptr);}
 bool Esp32Ports::write_clock(time_t now){return ::write_clock(now);}

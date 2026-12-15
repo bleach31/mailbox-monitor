@@ -16,7 +16,7 @@ public:
     bool start_deadline();
     void stop_deadline();
     bool connect(uint32_t);
-    void synchronize(bool,uint32_t);
+    bool synchronize(bool,uint32_t);
     time_t system_clock();
     bool write_clock(time_t);
     void capture_and_upload(time_t,uint32_t);

@@ -24,20 +24,21 @@ void run_cycle(Ports& p) {
     if(!p.configured()){p.sleep();return;}
     const uint32_t start=p.monotonic_ms();
     if(!p.start_deadline()){p.sleep();return;}
+    bool trusted=valid;
     if(p.connect(start)){
-        p.synchronize(valid,start);
+        trusted=p.synchronize(valid,start);
         now=p.system_clock();
-        if(now>=earliest_valid_epoch && p.scheduled(now)){
+        if(trusted && now>=earliest_valid_epoch && p.scheduled(now)){
             p.capture_and_upload(now,start);
         }
     }
-    p.stop_deadline();
+    // Deadline remains active through cleanup and RTC programming.
     p.disconnect();
     now=p.system_clock();
-    if(now>=earliest_valid_epoch && p.write_clock(now) && p.arm_next(now)){
-        p.sleep();return;
+    if(!(trusted && now>=earliest_valid_epoch && p.write_clock(now) && p.arm_next(now))){
+        p.arm_recovery();
     }
-    p.arm_recovery();
+    p.stop_deadline();
     p.sleep();
 }
 
