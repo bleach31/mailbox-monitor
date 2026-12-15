@@ -2,7 +2,7 @@
 
 [初回導入ガイド](../docs/getting-started.md)
 
-> 最新CIが合格するまで実機書き込みは保留。現在 sntp_stop のコンパイルエラーが修正待ち。
+> [最新CI](https://github.com/bleach31/mailbox-monitor/actions)でファームウェアビルドの合格を確認してから実機に書き込む。
 
 ## 1. Windowsで準備する
 

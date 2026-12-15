@@ -222,7 +222,7 @@ bool Esp32Ports::synchronize(bool valid,uint32_t start){
     delay(100);
   } while(true);
   // Prevent a late asynchronous correction during slot selection or RTC commit.
-  sntp_stop();
+  esp_sntp_stop();
   return synced || valid;
 }
 time_t Esp32Ports::system_clock(){return time(nullptr);}
