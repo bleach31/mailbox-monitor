@@ -64,10 +64,11 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
     elif not latest["has_image"]:
         image = "<p>閲覧可能な画像なし（写真の保存期間は30日です）</p>"
     else:
-        image = f'<img class="image" alt="最新撮影画像" src="{img_url(latest)}">'
+        url = img_url(latest)
+        image = f'<img class="image" alt="最新撮影画像（暗部補正）" src="{url}?view=bright"><p class="label">暗部補正表示 · <a href="{url}">補正前の画像</a></p>'
     reason = REASONS.get(latest["reason"], latest["reason"]) if latest else None
     history = "".join(f'<li>{esc(local_time(r["slot"]))} — {esc(occupancy.get(r["occupancy"],r["occupancy"]))} '+
-                      (f'<a href="{img_url(r)}">画像</a>' if r["has_image"] else "")+"</li>" for r in rows)
+                      (f'<a href="{img_url(r)}?view=bright">暗部補正</a> / <a href="{img_url(r)}">補正前</a>' if r["has_image"] else "")+"</li>" for r in rows)
     prev = f'<a href="/mailbox/?page={number-1}">前へ</a>' if number>1 else "<span></span>"
     nxt = f'<a href="/mailbox/?page={number+1}">次へ</a>' if more else "<span></span>"
     def stat(label,value):
@@ -80,7 +81,7 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
     manual_panel = ""
     if manual:
         manual_values = "".join((stat("受信時刻 (JST)",local_time(manual["received"])),stat("電池電圧 (mV)",manual["battery"]),stat("Wi-Fi RSSI (dBm)",manual["rssi"])))
-        manual_panel = f'<h2>手動撮影（テスト）</h2><div class="panel"><p>定時撮影・監視・通知には反映しません。</p><img class="image" alt="手動撮影画像" src="/mailbox/images/manual"><div class="grid">{manual_values}</div></div>'
+        manual_panel = f'<h2>手動撮影（テスト）</h2><div class="panel"><p>定時撮影・監視・通知には反映しません。</p><img class="image" alt="手動撮影画像（暗部補正）" src="/mailbox/images/manual?view=bright"><p class="label">暗部補正表示 · <a href="/mailbox/images/manual">補正前の画像</a></p><div class="grid">{manual_values}</div></div>'
     return page("Mailbox Monitor", f"""<header><h1>Mailbox Monitor</h1><form action="/mailbox/logout" method="post"><button>ログアウト</button></form></header>
 <div class="panel"><span class="label">最後の画像による判定</span><span class="value">{esc(occupancy.get(state["occupancy"]))}</span>
 <p>通信: {esc(health.get(state["health"]))} / 監視: {"有効" if activated and now>=activated else "開始前"}</p>

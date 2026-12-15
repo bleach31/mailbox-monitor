@@ -14,7 +14,7 @@ from .application import CaptureService
 from .delivery import deliver_one
 from .auth import COOKIE, SESSION_TTL, ViewerSessions, same, validate_origin
 from .domain import parse_slot
-from .imaging import MAX_BYTES, validate_jpeg
+from .imaging import MAX_BYTES, validate_jpeg, brighten_jpeg
 from .detector import UncalibratedDetector, load_detector
 from .battery import load_curve
 from .storage import Store
@@ -187,6 +187,8 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
         data = await run_in_threadpool(store.image, key, clock())
         if data is None:
             raise HTTPException(404, "not found")
+        if request.query_params.get("view") == "bright":
+            data = await run_in_threadpool(brighten_jpeg, data)
         return Response(data, media_type="image/jpeg")
     return app
 

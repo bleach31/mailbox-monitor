@@ -150,6 +150,36 @@ bool valid_slot(time_t now,char* slot,size_t size){
   return true;
 }
 
+// OV3660 register values, not gainceiling_t ordinal values. Preserve higher
+// driver defaults rather than accidentally lowering the gain/exposure ceiling.
+void raise_ceiling(sensor_t* s,int reg,int mask,int target){
+  const int before=s->get_reg(s,reg,mask);
+  if(before<0){Serial.printf("Camera register %04x read failed\n",reg);return;}
+  const int desired=before>target ? before : target;
+  if(desired!=before && s->set_reg(s,reg,mask,desired)!=0){
+    Serial.printf("Camera register %04x write failed\n",reg);return;
+  }
+  const int after=s->get_reg(s,reg,mask);
+  Serial.printf("Camera register %04x: %d -> %d (target %d)\n",reg,before,after,desired);
+}
+void tune_low_light(sensor_t* s){
+  if(s->id.PID!=OV3660_PID) return;
+  // 0xF8 = 15.5x analogue gain. Avoid the generic enum/raw-register mismatch.
+  raise_ceiling(s,0x3a18,0x3ff,0xf8);
+  // Allow night-mode exposure up to four normal frame periods. Keep the
+  // existing sensor timing and any already-higher limits; no manual exposure.
+  const int vts=s->get_reg(s,0x380e,0xffff);
+  if(vts>0 && vts<=0x3000){
+    const int limit=vts<=0xc00 ? vts*4 : 0x3000;
+    raise_ceiling(s,0x3a02,0xffff,limit);
+    raise_ceiling(s,0x3a14,0xffff,limit);
+  }
+  if(s->set_ae_level(s,2)!=0) Serial.println("Camera AE target unchanged");
+  if(s->set_raw_gma(s,1)!=0) Serial.println("Camera gamma unchanged");
+  if(s->set_bpc(s,1)!=0) Serial.println("Camera black pixel correction unavailable");
+  if(s->set_wpc(s,1)!=0) Serial.println("Camera white pixel correction unavailable");
+  // Keep auto noise reduction: a strong fixed filter can erase faint edges.
+}
 bool camera_start(){
   camera_config_t c{};
   c.pin_pwdn=-1;c.pin_reset=15;c.pin_xclk=27;c.pin_sccb_sda=25;c.pin_sccb_scl=23;
@@ -163,6 +193,7 @@ bool camera_start(){
   if(!s||s->set_exposure_ctrl(s,1)||s->set_gain_ctrl(s,1)||s->set_aec2(s,1)){
     esp_camera_deinit();return false;
   }
+  tune_low_light(s);
   return true;
 }
 bool remaining(uint32_t start,uint32_t min_ms){return mailbox::within_budget(millis()-start,min_ms);}
@@ -242,14 +273,32 @@ bool Esp32Ports::write_clock(time_t now){return ::write_clock(now);}
 void Esp32Ports::capture_and_upload(time_t now,uint32_t start,bool manual){
   char slot[40];
   if((!manual && !valid_slot(now,slot,sizeof(slot)))||!remaining(start,1000)||!camera_start()) return;
-  for(int i=0;i<3&&remaining(start,1000);i++){
-    camera_fb_t* warm=esp_camera_fb_get();
-    if(warm) esp_camera_fb_return(warm);
+  // Discard initial frames while AE/AGC converges, but preserve time for
+  // TLS/upload. Use the last valid frame instead of taking an extra frame.
+  const uint32_t settle_start=millis();
+  constexpr uint32_t settle_ms=2500;
+  constexpr uint32_t upload_reserve_ms=10000;
+  camera_fb_t* fb=nullptr;
+  int frames=0;
+  while(remaining(start,upload_reserve_ms)){
+    fb=esp_camera_fb_get();
+    if(!fb) break;
+    ++frames;
+    if((frames>=3 && millis()-settle_start>=settle_ms) ||
+       !remaining(start,upload_reserve_ms+2000)) break;
+    esp_camera_fb_return(fb);fb=nullptr;
   }
-  if(remaining(start,1000)){
-    camera_fb_t* fb=esp_camera_fb_get();
+  if(!fb && remaining(start,upload_reserve_ms)) fb=esp_camera_fb_get();
+  if(fb){
+    sensor_t* s=esp_camera_sensor_get();
+    if(s && s->id.PID==OV3660_PID){
+      const int gain=s->get_reg(s,0x350a,0x3ff);
+      const int exposure=s->get_reg(s,0x3500,0xfffff);
+      Serial.printf("Camera frames=%d settle=%lu ms gain_raw=%d exposure_raw=%d JPEG=%u bytes\n",
+                    frames,static_cast<unsigned long>(millis()-settle_start),gain,exposure,static_cast<unsigned>(fb->len));
+    }
     upload(fb,manual ? nullptr : slot,start);
-    if(fb) esp_camera_fb_return(fb);
+    esp_camera_fb_return(fb);
   }
   esp_camera_deinit();
 }
