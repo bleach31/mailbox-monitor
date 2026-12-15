@@ -31,31 +31,34 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
     sessions = ViewerSessions(store, viewer_user, viewer_password, clock)
     service = CaptureService(store, validate_jpeg, detector or UncalibratedDetector(), clock)
 
-    async def worker():
+    async def maintenance():
         while True:
             for label, operation in (("monitor", store.monitor), ("retention", store.retain)):
                 try:
                     await run_in_threadpool(operation, clock())
                 except Exception:
                     log.warning("%s operation failed", label)
-            if notify:
-                try:
-                    await run_in_threadpool(deliver_one, store, notify, clock)
-                except Exception:
-                    log.warning("notification operation failed")
             await asyncio.sleep(60)
+
+    async def delivery():
+        while True:
+            try:
+                await run_in_threadpool(deliver_one, store, notify, clock)
+            except Exception:
+                log.warning("notification operation failed")
+            await asyncio.sleep(15)
 
     @asynccontextmanager
     async def lifespan(_app):
-        task = asyncio.create_task(worker())
+        tasks = [asyncio.create_task(maintenance())]
+        if notify:
+            tasks.append(asyncio.create_task(delivery()))
         try:
             yield
         finally:
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan, redirect_slashes=False)
 

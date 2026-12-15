@@ -16,3 +16,5 @@ Set PUBLIC_ORIGIN to the exact external HTTPS origin (without /mailbox/). UI use
 6. Rollback: stop mailbox only; restore previous reviewed image and its compatible database backup. Never run an older binary against an unverified newer schema. Restore prior dedicated proxy fragments, validate config and reload. Do not use compose down -v on a data-bearing instance. Existing Minecraft service must remain reachable before and after changes.
 
 No server access or deployment has been performed by this repository. Exact hostnames, TLS certificates, proxy implementation, and secrets are operator configuration.
+
+Schema initialization is transactional; unsupported newer schema versions fail closed. The first upgrade to credential-generation tracking revokes prior sessions. Credential changes revoke sessions durably, even when returning to a previous password. After restoring a historical database, rotate viewer credentials to ensure backed-up sessions cannot be reused. Server concurrency is capped at 32; proxy request/rate/connection limits remain necessary.

@@ -25,19 +25,22 @@ class ViewerSessions:
     def __init__(self, store, user, password, clock):
         self.store, self.user, self.password, self.clock = store, user, password, clock
         # Changing viewer credentials also invalidates previous session cookies.
-        self.key = hashlib.sha256((user + "\0" + password).encode()).digest()
+        # Length-delimited credentials avoid ambiguous concatenation.
+        self.key = hashlib.sha256((str(len(user))+":"+user+password).encode()).digest()
+        self.fingerprint = hmac.new(self.key,b"mailbox-viewer-generation-v1",hashlib.sha256).hexdigest()
+        self.store.configure_viewer(self.fingerprint)
 
     def login(self, user, password):
         if not (same(user, self.user) & same(password, self.password)):
             return None
         token = secrets.token_urlsafe(32)
         now = self.clock()
-        self.store.create_session(digest(token, self.key), now, now + SESSION_TTL)
+        self.store.create_session(digest(token, self.key), now, now + SESSION_TTL, self.fingerprint)
         return token
 
     def valid(self, token):
         return bool(token and len(token) == 43 and token.isascii() and
-                    self.store.session_valid(digest(token, self.key), self.clock()))
+                    self.store.session_valid(digest(token, self.key), self.clock(), self.fingerprint))
 
     def revoke(self, token):
         if token and len(token) == 43 and token.isascii():

@@ -5,6 +5,8 @@ from datetime import datetime, timedelta
 from .domain import JST, accepts, health_at, slot_key, transition
 from .battery import low_battery_state
 
+SCHEMA_VERSION = 1
+
 class Store:
     def __init__(self, path, activated=None, battery_curve=None):
         self.path = path
@@ -12,7 +14,12 @@ class Store:
         if activated is not None and activated.tzinfo is None:
             raise ValueError("activation timezone required")
         with self.tx() as db:
-            db.executescript("""
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version > SCHEMA_VERSION:
+                raise RuntimeError("database schema is newer than this application")
+            # executescript implicitly commits an active transaction; execute
+            # each static DDL statement under the original BEGIN IMMEDIATE.
+            schema = """
             CREATE TABLE IF NOT EXISTS capture(slot TEXT PRIMARY KEY, received TEXT NOT NULL,
               digest TEXT NOT NULL, jpeg BLOB, battery INTEGER, rssi INTEGER,
               occupancy TEXT NOT NULL, reason TEXT NOT NULL);
@@ -22,7 +29,12 @@ class Store:
             CREATE TABLE IF NOT EXISTS viewer_session(digest TEXT PRIMARY KEY, expires TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY, event TEXT NOT NULL,
               slot TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0, UNIQUE(event,slot));
-            """)
+            CREATE TABLE IF NOT EXISTS auth_generation(id INTEGER PRIMARY KEY CHECK(id=1),
+              fingerprint TEXT NOT NULL);
+            """
+            for statement in schema.split(";"):
+                if statement.strip():
+                    db.execute(statement)
             # Upgrade the original PoC database without discarding queued events.
             columns = {r["name"] for r in db.execute("PRAGMA table_info(outbox)")}
             if "attempts" not in columns:
@@ -41,6 +53,7 @@ class Store:
             if activated is not None:
                 db.execute("UPDATE state SET activated=?,health='UNKNOWN' WHERE id=1 AND activated=''",
                            (slot_key(activated),))
+            db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     @contextmanager
     def tx(self):
@@ -202,16 +215,29 @@ class Store:
         with self.tx() as db:
             db.execute("UPDATE outbox SET sent=1 WHERE id=?", (item_id,))
 
-    def create_session(self, digest, now, expires):
+    def configure_viewer(self, fingerprint):
+        with self.tx() as db:
+            row = db.execute("SELECT fingerprint FROM auth_generation WHERE id=1").fetchone()
+            if row is None or row["fingerprint"] != fingerprint:
+                db.execute("DELETE FROM viewer_session")
+                db.execute("INSERT OR REPLACE INTO auth_generation VALUES(1,?)",(fingerprint,))
+
+    def create_session(self, digest, now, expires, fingerprint=None):
         with self.tx() as db:
             db.execute("DELETE FROM viewer_session WHERE expires<=?", (slot_key(now),))
+            if fingerprint is not None and not db.execute(
+                    "SELECT 1 FROM auth_generation WHERE id=1 AND fingerprint=?",(fingerprint,)).fetchone():
+                raise ValueError("stale viewer configuration")
             # Keep a bounded number of sessions; refuse rather than silently revoke others.
             if db.execute("SELECT count(*) FROM viewer_session").fetchone()[0] >= 64:
                 raise ValueError("too many active sessions")
             db.execute("INSERT INTO viewer_session VALUES(?,?)", (digest, slot_key(expires)))
 
-    def session_valid(self, digest, now):
+    def session_valid(self, digest, now, fingerprint=None):
         with self.tx() as db:
+            if fingerprint is not None and not db.execute(
+                    "SELECT 1 FROM auth_generation WHERE id=1 AND fingerprint=?",(fingerprint,)).fetchone():
+                return False
             return db.execute("SELECT 1 FROM viewer_session WHERE digest=? AND expires>?",
                               (digest, slot_key(now))).fetchone() is not None
 
