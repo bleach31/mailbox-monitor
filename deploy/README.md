@@ -27,7 +27,7 @@ python3 deploy/setup.py
 
 ## 試験通知をスマホで確認する
 
-通知を設定した場合だけ実施する。ntfyアプリで表示されたサーバーURL、トピック（mailbox-events）、Web画面と同じユーザー名・パスワードを登録する。
+通知を設定した場合だけ実施する。WebUIの通知欄から試験通知を送信できる。下記コマンドは従来の管理者向け手段。ntfyアプリで表示されたサーバーURL、トピック（mailbox-events）、Web画面と同じユーザー名・パスワードを登録する。
 
 サーバーのリポジトリ内 deploy/ で実行する。
 
@@ -39,7 +39,9 @@ sudo docker compose -p mailbox-monitor exec -T mailbox python -m mailbox_monitor
 
 ## 3. カメラ準備後に監視を有効にする
 
-最初の写真が届いたら、deploy/.env に次の撮影予定枠を設定する。日時は実際の次回枠に合わせる。
+最初の写真が届いたらWebUIの運用設定で「監視を開始」を押す。次の定時撮影から監視を開始し、設定はDBに保存される。停止・再開もWebUIから可能。
+
+従来の環境変数による初期設定を使う場合のみ、deploy/.env に次の撮影予定枠を設定する。WebUIから変更した設定が優先される。日時は実際の次回枠に合わせる。
 
 ```dotenv
 MONITOR_START_SLOT=2026-12-16T08:00:00+09:00

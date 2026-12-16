@@ -131,6 +131,8 @@ def test_operation_controls_and_roi(tmp_path):
         assert state["observation"]["threshold"] is None
         diff=client.get("/mailbox/images/"+quote(slot_key(t),safe="")+"?view=difference")
         assert diff.status_code==200 and diff.headers["content-type"]=="image/png"
+        html=client.get("/mailbox/").text
+        assert "7日間の統計" in html and "判定範囲" in html and "監視を停止" in html
 
 def test_queue_test_and_stats(tmp_path):
     t=datetime(2026,12,16,14,tzinfo=JST)
