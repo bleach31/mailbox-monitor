@@ -80,3 +80,20 @@ def test_paused_label_and_reset_reason(tmp_path):
     html=render_dashboard(*s.dashboard(at(),1),at(),1,observation_enabled=True)
     assert "監視: 停止中" in html
     assert "設定変更後の定時撮影を待っています" in html
+
+def test_stale_reference_and_test_expiry(tmp_path):
+    import pytest
+    from mailbox_monitor.storage import StaleReference
+    s=Store(tmp_path/"db",at())
+    s.ingest(at(),at(),"1",photo(),4000,-89,"UNKNOWN","test")
+    s.set_empty_reference(slot_key(at()),at(),"none")
+    rev=s.dashboard(at(),1)[0]["observation"]["revision"]
+    s.configure_difference(10,rev)
+    with pytest.raises(StaleReference):
+        s.configure_roi((0,0,90,100),rev)
+    with pytest.raises(StaleReference):
+        s.clear_empty_reference(rev)
+    s.queue_test(at())
+    s.queue_test(at()+timedelta(minutes=1))
+    assert s.pending()["slot"]==slot_key(at()+timedelta(minutes=1))
+    assert s.pending(at()+timedelta(minutes=11)) is None

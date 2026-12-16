@@ -33,7 +33,7 @@ def test_reference_observation(tmp_path):
         assert client.post(path,headers=origin).status_code==401
         assert client.post("/mailbox/login",data={"user":"viewer","password":"p"*32},headers=origin,follow_redirects=False).status_code==303
         assert client.post(path).status_code==403
-        assert client.post(path,headers=origin,follow_redirects=False).status_code==303
+        assert client.post(path,data={"revision":"none","confirm":"yes"},headers=origin,follow_redirects=False).status_code==303
         assert client.get("/mailbox/images/reference").content==original
         assert client.get("/mailbox/images/reference?view=bright").status_code==200
         state,_,_,_,_=store.dashboard(now[0],1)
@@ -48,8 +48,10 @@ def test_reference_observation(tmp_path):
     # Session expires after clock advances; re-authenticate before clearing.
     with TestClient(app,base_url="https://testserver") as client:
         assert client.post("/mailbox/login",data={"user":"viewer","password":"p"*32},headers=origin,follow_redirects=False).status_code==303
-        assert client.post(path,headers=origin).status_code==422
-        assert client.post("/mailbox/reference/clear",headers=origin,follow_redirects=False).status_code==303
+        revision=store.dashboard(now[0],1)[0]["observation"]["revision"]
+        form={"revision":revision,"confirm":"yes"}
+        assert client.post(path,data=form,headers=origin).status_code==422
+        assert client.post("/mailbox/reference/clear",data=form,headers=origin,follow_redirects=False).status_code==303
         assert client.get("/mailbox/images/reference").status_code==404
 
 def test_difference():
@@ -99,11 +101,14 @@ def test_notification_settings_http(tmp_path):
         assert client.post(path,data={"mode":"on","threshold":"10"},headers=origin).status_code==401
         assert client.post("/mailbox/login",data={"user":"viewer","password":"p"*32},headers=origin,follow_redirects=False).status_code==303
         assert client.post(path,data={"mode":"on","threshold":"10"}).status_code==403
+        revision=store.dashboard(t,1)[0]["observation"]["revision"]
         for bad in ("0","101","nan","inf"):
-            assert client.post(path,data={"mode":"on","threshold":bad},headers=origin).status_code==422
-        assert client.post(path,data={"mode":"on","threshold":"10"},headers=origin,follow_redirects=False).status_code==303
+            assert client.post(path,data={"mode":"on","threshold":bad,"revision":revision},headers=origin).status_code==422
+        assert client.post(path,data={"mode":"on","threshold":"10","revision":revision},headers=origin,follow_redirects=False).status_code==303
         assert store.dashboard(t,1)[0]["observation"]["threshold"]==10
-        assert client.post(path,data={"mode":"off"},headers=origin,follow_redirects=False).status_code==303
+        assert client.post(path,data={"mode":"off","revision":revision},headers=origin).status_code==409
+        revision=store.dashboard(t,1)[0]["observation"]["revision"]
+        assert client.post(path,data={"mode":"off","revision":revision},headers=origin,follow_redirects=False).status_code==303
         assert store.dashboard(t,1)[0]["observation"]["threshold"] is None
 
 def test_operation_controls_and_roi(tmp_path):
@@ -124,8 +129,9 @@ def test_operation_controls_and_roi(tmp_path):
         assert store.snapshot()[0]["activated"]==slot_key(t.replace(hour=16))
         assert client.post("/mailbox/notifications/test",headers=origin).status_code==409
         path="/mailbox/reference/roi"
-        assert client.post(path,data={"left":99,"top":0,"right":100,"bottom":100},headers=origin).status_code==422
-        assert client.post(path,data={"left":0,"top":0,"right":90,"bottom":100},headers=origin,follow_redirects=False).status_code==303
+        revision=store.dashboard(t,1)[0]["observation"]["revision"]
+        assert client.post(path,data={"left":99,"top":0,"right":100,"bottom":100,"revision":revision},headers=origin).status_code==422
+        assert client.post(path,data={"left":0,"top":0,"right":90,"bottom":100,"revision":revision},headers=origin,follow_redirects=False).status_code==303
         state=store.dashboard(t,1)[0]
         assert state["observation"]["roi"]==(0,0,90,100)
         assert state["observation"]["threshold"] is None

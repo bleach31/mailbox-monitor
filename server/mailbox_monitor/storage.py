@@ -9,7 +9,13 @@ from .battery import low_battery_state, warning_forecast
 from .observation import red_profile, difference_percent, classify_difference, difference_image, parse_roi
 from .detector import UncalibratedDetector, Decision
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
+
+class StaleReference(ValueError):
+    pass
+
+def new_reference_revision():
+    return "red-difference-v1:"+token_hex(16)
 
 class Store:
     def __init__(self, path, activated=None, battery_curve=None):
@@ -60,6 +66,7 @@ class Store:
                 db.execute("ALTER TABLE empty_reference ADD COLUMN threshold REAL")
             if "revision" not in reference_columns:
                 db.execute("ALTER TABLE empty_reference ADD COLUMN revision TEXT")
+            db.execute("UPDATE empty_reference SET revision=? WHERE revision IS NULL",(new_reference_revision(),))
             if "roi" not in reference_columns:
                 db.execute("ALTER TABLE empty_reference ADD COLUMN roi TEXT NOT NULL DEFAULT '0,0,100,100'")
             columns = {r["name"] for r in db.execute("PRAGMA table_info(state)")}
@@ -202,6 +209,7 @@ class Store:
 
     def configure_monitor(self, enabled, now):
         with self.notification_gate, self.tx() as db:
+            now = now() if callable(now) else now
             state = db.execute("SELECT activated FROM state WHERE id=1").fetchone()
             if enabled and state["activated"]:
                 return
@@ -211,22 +219,32 @@ class Store:
             db.execute("UPDATE outbox SET cancelled=1 WHERE sent=0 AND event IN ('offline','recovered')")
 
     def queue_test(self, now):
-        with self.tx() as db:
+        with self.notification_gate, self.tx() as db:
+            now = now() if callable(now) else now
             latest = db.execute("SELECT max(slot) FROM outbox WHERE event='test'").fetchone()[0]
             if latest and latest > slot_key(now-timedelta(seconds=60)):
                 raise ValueError("test notification already requested")
+            db.execute("UPDATE outbox SET cancelled=1 WHERE event='test' AND sent=0")
             self.enqueue(db,"test",slot_key(now))
 
-    def configure_roi(self, roi):
+    @staticmethod
+    def _verify_reference_revision(db, expected):
+        row=db.execute("SELECT revision FROM empty_reference WHERE id=1").fetchone()
+        actual=row["revision"] if row else "none"
+        if expected is not None and expected!=actual:
+            raise StaleReference("reference settings changed")
+
+    def configure_roi(self, roi, expected=None):
         roi = parse_roi(roi)
         value = ",".join(map(str,roi))
         with self.notification_gate, self.tx() as db:
+            self._verify_reference_revision(db,expected)
             row = db.execute("SELECT jpeg,roi FROM empty_reference WHERE id=1").fetchone()
             if not row or red_profile(row["jpeg"],roi) is None:
                 raise ValueError("reference or ROI unusable")
             if row["roi"] == value:
                 return
-            db.execute("UPDATE empty_reference SET roi=?,threshold=NULL,revision=NULL WHERE id=1",(value,))
+            db.execute("UPDATE empty_reference SET roi=?,threshold=NULL,revision=? WHERE id=1",(value,new_reference_revision()))
             self._reset_occupancy(db)
 
     def difference_view(self,key,now):
@@ -278,7 +296,7 @@ class Store:
             roi = parse_roi(reference["roi"])
             base = red_profile(reference["jpeg"],roi)
             scores = {key:difference_percent(base,red_profile(photo,roi)) for key,photo in photos.items()}
-            state["observation"] = {"slot":reference["slot"],"registered":reference["registered"],"scores":scores,"threshold":reference["threshold"],"roi":roi}
+            state["observation"] = {"slot":reference["slot"],"registered":reference["registered"],"scores":scores,"threshold":reference["threshold"],"roi":roi,"revision":reference["revision"]}
         due = []
         if state["activated"]:
             activated = datetime.fromisoformat(state["activated"])
@@ -289,33 +307,37 @@ class Store:
         state["statistics"] = {"series":series,"expected":len(due),"received":sum(k in received for k in due),"notices":notices,"warning_days":warning_forecast(series,now)}
         return state, latest, today, rows[:32], len(rows)>32
 
-    def set_empty_reference(self, key, now):
+    def set_empty_reference(self, key, now, expected=None):
         with self.notification_gate, self.tx() as db:
+            now = now() if callable(now) else now
+            self._verify_reference_revision(db,expected)
             row = db.execute("SELECT jpeg FROM capture WHERE slot=? AND slot>=? AND jpeg IS NOT NULL",
                              (key, slot_key(now-timedelta(days=30)))).fetchone()
             if row is None:
                 raise ValueError("capture unavailable")
             if red_profile(row["jpeg"]) is None:
                 raise ValueError("reference too dark or low contrast")
-            db.execute("INSERT OR REPLACE INTO empty_reference(id,slot,registered,jpeg) VALUES(1,?,?,?)",
-                       (key, slot_key(now), row["jpeg"]))
+            db.execute("INSERT OR REPLACE INTO empty_reference(id,slot,registered,jpeg,revision) VALUES(1,?,?,?,?)",
+                       (key, slot_key(now), row["jpeg"],new_reference_revision()))
             self._reset_occupancy(db)
 
-    def configure_difference(self, threshold):
+    def configure_difference(self, threshold, expected=None):
         if threshold is not None and not 0.1 <= threshold <= 100:
             raise ValueError("threshold must be between 0.1 and 100")
         with self.notification_gate, self.tx() as db:
+            self._verify_reference_revision(db,expected)
             row = db.execute("SELECT threshold FROM empty_reference WHERE id=1").fetchone()
             if row is None:
                 raise ValueError("reference required")
             if row["threshold"] == threshold:
                 return
             db.execute("UPDATE empty_reference SET threshold=?,revision=? WHERE id=1",
-                       (threshold, "red-difference-v1:"+token_hex(16) if threshold is not None else None))
+                       (threshold, new_reference_revision()))
             self._reset_occupancy(db)
 
-    def clear_empty_reference(self):
+    def clear_empty_reference(self, expected=None):
         with self.notification_gate, self.tx() as db:
+            self._verify_reference_revision(db,expected)
             db.execute("DELETE FROM empty_reference")
             self._reset_occupancy(db)
 
@@ -356,6 +378,8 @@ class Store:
             if now is None:
                 row = db.execute("SELECT * FROM outbox WHERE sent=0 AND cancelled=0 ORDER BY id LIMIT 1").fetchone()
             else:
+                db.execute("UPDATE outbox SET cancelled=1 WHERE event='test' AND sent=0 AND slot<=?",
+                           (slot_key(now-timedelta(minutes=10)),))
                 row = db.execute(
                     "SELECT * FROM outbox WHERE sent=0 AND cancelled=0 AND (next_attempt IS NULL OR next_attempt<=?) ORDER BY id LIMIT 1",
                     (slot_key(now),)).fetchone()

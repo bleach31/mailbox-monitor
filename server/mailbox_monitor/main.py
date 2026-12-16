@@ -17,7 +17,7 @@ from .domain import parse_slot
 from .imaging import MAX_BYTES, validate_jpeg, brighten_jpeg
 from .detector import UncalibratedDetector, load_detector
 from .battery import load_curve
-from .storage import Store
+from .storage import Store, StaleReference
 from .ntfy import notifier
 from .dashboard import render_dashboard, render_login, render_settings_error
 
@@ -189,7 +189,7 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
         require_origin(request)
         if mode not in {"start","stop"}:
             raise HTTPException(404,"unknown mode")
-        await run_in_threadpool(store.configure_monitor,mode=="start",clock())
+        await run_in_threadpool(store.configure_monitor,mode=="start",clock)
         return RedirectResponse(PREFIX+"/#settings",status_code=303)
 
     @app.post(PREFIX + "/notifications/test")
@@ -199,10 +199,31 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
         if not notify:
             raise HTTPException(409,"ntfy not configured")
         try:
-            await run_in_threadpool(store.queue_test,clock())
+            await run_in_threadpool(store.queue_test,clock)
         except ValueError:
             return HTMLResponse(render_settings_error("試験通知は60秒に1回送信できます。"),status_code=429)
         return RedirectResponse(PREFIX+"/#notifications",status_code=303)
+
+    async def reference_form(request, max_fields):
+        if request.headers.get("content-type","").split(";")[0]!="application/x-www-form-urlencoded":
+            raise HTTPException(415,"form required")
+        data=bytearray()
+        try:
+            async with asyncio.timeout(5):
+                async for chunk in request.stream():
+                    if len(data)+len(chunk)>512:
+                        raise HTTPException(413,"form too large")
+                    data.extend(chunk)
+            fields=parse_qs(data.decode("utf-8"),max_num_fields=max_fields,strict_parsing=True)
+            if any(len(v)!=1 for v in fields.values()) or "revision" not in fields:
+                raise ValueError("invalid form")
+            flat={k:v[0] for k,v in fields.items()}
+            return flat.pop("revision"),flat
+        except TimeoutError:
+            raise HTTPException(408,"form deadline exceeded")
+
+    def stale_response():
+        return HTMLResponse(render_settings_error("別の画面で基準画像または設定が変更されました。最新画面から操作してください。"),status_code=409)
 
     @app.post(PREFIX + "/reference/roi")
     async def set_roi(request: Request):
@@ -210,23 +231,15 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
         require_origin(request)
         if not observation_enabled:
             raise HTTPException(409,"legacy calibrated detector enabled")
-        if request.headers.get("content-type","").split(";")[0]!="application/x-www-form-urlencoded":
-            raise HTTPException(415,"form required")
-        data=bytearray()
         try:
-            async with asyncio.timeout(5):
-                async for chunk in request.stream():
-                    if len(data)+len(chunk)>256:
-                        raise HTTPException(413,"form too large")
-                    data.extend(chunk)
-            fields=parse_qs(data.decode("utf-8"),max_num_fields=4,strict_parsing=True)
+            revision,fields=await reference_form(request,5)
             names=("left","top","right","bottom")
-            if set(fields)!=set(names) or any(len(fields[k])!=1 for k in names):
+            if set(fields)!=set(names):
                 raise ValueError("invalid ROI")
-            roi=tuple(int(fields[k][0]) for k in names)
-            await run_in_threadpool(store.configure_roi,roi)
-        except TimeoutError:
-            raise HTTPException(408,"form deadline exceeded")
+            roi=tuple(int(fields[k]) for k in names)
+            await run_in_threadpool(store.configure_roi,roi,revision)
+        except StaleReference:
+            return stale_response()
         except (ValueError,UnicodeError,OverflowError):
             return HTMLResponse(render_settings_error("範囲は0〜100%で幅・高さ各10%以上、明暗差のある範囲を指定してください。"),status_code=422)
         return RedirectResponse(PREFIX+"/#reference",status_code=303)
@@ -238,9 +251,14 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
         if not observation_enabled:
             raise HTTPException(409, "legacy calibrated detector enabled")
         try:
+            revision,fields=await reference_form(request,2)
+            if fields!={"confirm":"yes"}:
+                raise ValueError("confirmation required")
             parse_slot(key)
-            await run_in_threadpool(store.set_empty_reference, key, clock())
-        except ValueError:
+            await run_in_threadpool(store.set_empty_reference, key, clock,revision)
+        except StaleReference:
+            return stale_response()
+        except (ValueError,UnicodeError):
             return HTMLResponse(render_settings_error("写真が保存期間外、または暗すぎる・明暗差が小さいため基準画像にできません。"),status_code=422)
         return RedirectResponse(PREFIX + "/", status_code=303)
 
@@ -250,25 +268,17 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
         require_origin(request)
         if not observation_enabled:
             raise HTTPException(409, "legacy calibrated detector enabled")
-        if request.headers.get("content-type", "").split(";")[0] != "application/x-www-form-urlencoded":
-            raise HTTPException(415, "form required")
-        data = bytearray()
         try:
-            async with asyncio.timeout(5):
-                async for chunk in request.stream():
-                    if len(data)+len(chunk)>256:
-                        raise HTTPException(413, "form too large")
-                    data.extend(chunk)
-            fields = parse_qs(data.decode("utf-8"), max_num_fields=2, strict_parsing=True)
-            if fields == {"mode":["off"]}:
+            revision,fields=await reference_form(request,3)
+            if fields == {"mode":"off"}:
                 threshold = None
-            elif set(fields)=={"mode","threshold"} and fields["mode"]==["on"] and len(fields["threshold"])==1:
-                threshold = float(fields["threshold"][0])
+            elif set(fields)=={"mode","threshold"} and fields["mode"]=="on":
+                threshold=float(fields["threshold"])
             else:
                 raise ValueError("invalid form")
-            await run_in_threadpool(store.configure_difference, threshold)
-        except TimeoutError:
-            raise HTTPException(408, "form deadline exceeded")
+            await run_in_threadpool(store.configure_difference,threshold,revision)
+        except StaleReference:
+            return stale_response()
         except (ValueError, UnicodeError, OverflowError):
             return HTMLResponse(render_settings_error("基準画像を登録し、0.1〜100%の閾値を入力してください。"),status_code=422)
         return RedirectResponse(PREFIX + "/", status_code=303)
@@ -279,7 +289,15 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
         require_origin(request)
         if not observation_enabled:
             raise HTTPException(409, "legacy calibrated detector enabled")
-        await run_in_threadpool(store.clear_empty_reference)
+        try:
+            revision,fields=await reference_form(request,2)
+            if fields!={"confirm":"yes"}:
+                raise ValueError("confirmation required")
+            await run_in_threadpool(store.clear_empty_reference,revision)
+        except StaleReference:
+            return stale_response()
+        except (ValueError,UnicodeError):
+            return HTMLResponse(render_settings_error("解除の確認が必要です。"),status_code=422)
         return RedirectResponse(PREFIX + "/", status_code=303)
 
     @app.get(PREFIX + "/images/{key}")
