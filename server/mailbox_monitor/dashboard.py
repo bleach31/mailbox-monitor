@@ -20,6 +20,11 @@ REASONS = {
     "differs_from_empty_reference": "空の基準写真と違いがあります。",
     "prior_image_unusable": "前回の写真と比較できず、追加投函は不明です。",
     "possible_addition": "追加投函の可能性があります。",
+    "red_difference_empty": "基準画像との差分が小さい。",
+    "red_difference_occupied": "基準画像との差分が設定閾値以上。",
+    "red_difference_addition": "追加投函の可能性があります。",
+    "red_difference_ambiguous": "差分が中間領域のため判定保留。",
+    "red_difference_unusable": "画像が暗い、低コントラスト、またはサイズ不一致。",
 }
 
 def esc(v):
@@ -40,7 +45,7 @@ def render_login():
 def img_url(row):
     return "/mailbox/images/" + quote(row["slot"], safe="")
 
-def render_dashboard(state, latest, today, rows, more, now, number, battery_percent=None, manual=None, observation_enabled=False):
+def render_dashboard(state, latest, today, rows, more, now, number, battery_percent=None, manual=None, observation_enabled=False, notification_configured=False):
     local = now.astimezone(JST)
     activated = datetime.fromisoformat(state["activated"]) if state["activated"] else None
     received = {r["slot"] for r in today}
@@ -88,7 +93,18 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
             detail = (f'<p>基準撮影: {esc(local_time(observation["slot"]))}</p>'
                       '<img class="image" alt="空の基準画像" src="/mailbox/images/reference?view=bright">'
                       '<form method="post" action="/mailbox/reference/clear"><label><input type="checkbox" required> 基準画像を解除する</label><button>解除</button></form>')
-        reference_panel = '<h2>空の基準画像</h2><div class="panel"><p>差分率観測モード：投函判定・投函通知はまだ無効。</p>' + detail + '</div>'
+        mode = "差分率観測のみ"
+        if observation:
+            threshold = observation["threshold"]
+            mode = "差分判定有効（試験運用）" if threshold is not None else mode
+            value = threshold if threshold is not None else 10
+            detail += (f'<form method="post" action="/mailbox/reference/notification">'
+                       f'<label>投函判定の差分率 (%) <input type="number" name="threshold" min="0.1" max="100" step="0.1" value="{esc(value)}" required></label>'
+                       '<p>10%は暫定値。回収は設定値の半分以下。次の定時撮影から適用。</p>'
+                       '<button name="mode" value="on">差分判定・通知を有効化</button></form>'
+                       '<form method="post" action="/mailbox/reference/notification"><button name="mode" value="off">投函判定・通知を停止</button></form>')
+        transport = "ntfy設定済み" if notification_configured else "ntfy未設定（スマホ通知なし）"
+        reference_panel = f'<h2>空の基準画像</h2><div class="panel"><p>{mode} / {transport}</p>' + detail + '</div>'
     reason = REASONS.get(latest["reason"], latest["reason"]) if latest else None
     history = "".join(f'<li>{esc(local_time(r["slot"]))} — {esc(occupancy.get(r["occupancy"],r["occupancy"]))} '+
                       (f'<a href="{img_url(r)}?view=bright">補正表示</a> / <a href="{img_url(r)}">補正前</a>' if r["has_image"] else "")+esc(score_text(r))+reference_form(r)+"</li>" for r in rows)

@@ -1,12 +1,14 @@
 """SQLite adapter: one transaction per capture or monitor evaluation."""
 import sqlite3
+from secrets import token_hex
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from .domain import JST, accepts, health_at, slot_key, transition
 from .battery import low_battery_state
-from .observation import red_profile, difference_percent
+from .observation import red_profile, difference_percent, classify_difference
+from .detector import UncalibratedDetector, Decision
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 class Store:
     def __init__(self, path, activated=None, battery_curve=None):
@@ -32,7 +34,8 @@ class Store:
               activated TEXT NOT NULL, occupancy TEXT NOT NULL, last_known TEXT NOT NULL,
               health TEXT NOT NULL, battery_health TEXT NOT NULL DEFAULT \'UNKNOWN\');
             CREATE TABLE IF NOT EXISTS empty_reference(id INTEGER PRIMARY KEY CHECK(id=1),
-              slot TEXT NOT NULL, registered TEXT NOT NULL, jpeg BLOB NOT NULL);
+              slot TEXT NOT NULL, registered TEXT NOT NULL, jpeg BLOB NOT NULL,
+              threshold REAL, revision TEXT);
             CREATE TABLE IF NOT EXISTS viewer_session(digest TEXT PRIMARY KEY, expires TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY, event TEXT NOT NULL,
               slot TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
@@ -50,6 +53,11 @@ class Store:
                     WHERE old.sent=0 AND old.event='offline'
                     AND EXISTS (SELECT 1 FROM outbox AS later
                         WHERE later.event='recovered' AND later.id>old.id AND later.slot>=old.slot)""")
+            reference_columns = {r["name"] for r in db.execute("PRAGMA table_info(empty_reference)")}
+            if "threshold" not in reference_columns:
+                db.execute("ALTER TABLE empty_reference ADD COLUMN threshold REAL")
+            if "revision" not in reference_columns:
+                db.execute("ALTER TABLE empty_reference ADD COLUMN revision TEXT")
             columns = {r["name"] for r in db.execute("PRAGMA table_info(state)")}
             if "battery_health" not in columns:
                 db.execute("ALTER TABLE state ADD COLUMN battery_health TEXT NOT NULL DEFAULT 'UNKNOWN'")
@@ -92,6 +100,9 @@ class Store:
                 return "stale"
             state = db.execute("SELECT activated FROM state WHERE id=1").fetchone()
             revision = getattr(detector,"revision","injected")
+            reference = db.execute("SELECT jpeg,threshold,revision FROM empty_reference WHERE id=1").fetchone() if isinstance(detector, UncalibratedDetector) else None
+            if reference and reference["threshold"] is not None:
+                revision = reference["revision"]
             cutoff = state["activated"] if state["activated"] and key >= state["activated"] else ""
             # Every change starts a new comparison epoch, including a change back.
             other = db.execute("SELECT max(slot) FROM capture WHERE slot>=? AND detector_revision!=?",
@@ -99,7 +110,13 @@ class Store:
             prior = db.execute("SELECT occupancy,jpeg FROM capture WHERE occupancy!='UNKNOWN' AND detector_revision=? AND slot>=? AND slot>? AND slot>=? ORDER BY slot DESC LIMIT 1",
                                (revision,cutoff,other,slot_key(now-timedelta(days=30)))).fetchone()
             previous = prior["jpeg"] if prior and prior["occupancy"]=="OCCUPIED" else None
-            result = detector(jpeg, previous)
+            if reference and reference["threshold"] is not None:
+                prior_state = db.execute("SELECT last_known FROM state WHERE id=1").fetchone()[0]
+                latest_revision = db.execute("SELECT detector_revision FROM capture ORDER BY slot DESC LIMIT 1").fetchone()
+                known = prior_state if latest_revision and latest_revision[0] == revision else "UNKNOWN"
+                result = classify_difference(reference["jpeg"], jpeg, previous, reference["threshold"], known)
+            else:
+                result = detector(jpeg, previous)
             return self._ingest(db,slot,now,digest,jpeg,battery,rssi,result.occupancy,result.reason,result.added,revision)
 
     def ingest(self, slot, now, digest, jpeg, battery, rssi, occupancy, reason, added=False):
@@ -196,7 +213,7 @@ class Store:
             latest = dict(latest) if latest else None
             if latest and latest["slot"] < cutoff:
                 latest["has_image"] = 0
-            reference = db.execute("SELECT slot,registered,jpeg FROM empty_reference WHERE id=1").fetchone()
+            reference = db.execute("SELECT slot,registered,jpeg,threshold,revision FROM empty_reference WHERE id=1").fetchone()
             if reference:
                 base = red_profile(reference["jpeg"])
                 scores = {}
@@ -206,7 +223,7 @@ class Store:
                 for key in keys:
                     photo = db.execute("SELECT jpeg FROM capture WHERE slot=?", (key,)).fetchone()
                     scores[key] = difference_percent(base, red_profile(photo["jpeg"]))
-                state["observation"] = {"slot": reference["slot"], "registered": reference["registered"], "scores": scores}
+                state["observation"] = {"slot": reference["slot"], "registered": reference["registered"], "scores": scores, "threshold": reference["threshold"]}
             return state, latest, today, rows[:32], len(rows)>32
 
     def set_empty_reference(self, key, now):
@@ -217,8 +234,21 @@ class Store:
                 raise ValueError("capture unavailable")
             if red_profile(row["jpeg"]) is None:
                 raise ValueError("reference too dark or low contrast")
-            db.execute("INSERT OR REPLACE INTO empty_reference VALUES(1,?,?,?)",
+            db.execute("INSERT OR REPLACE INTO empty_reference(id,slot,registered,jpeg) VALUES(1,?,?,?)",
                        (key, slot_key(now), row["jpeg"]))
+            self._reset_occupancy(db)
+
+    def configure_difference(self, threshold):
+        if threshold is not None and not 0.1 <= threshold <= 100:
+            raise ValueError("threshold must be between 0.1 and 100")
+        with self.tx() as db:
+            row = db.execute("SELECT threshold FROM empty_reference WHERE id=1").fetchone()
+            if row is None:
+                raise ValueError("reference required")
+            if row["threshold"] == threshold:
+                return
+            db.execute("UPDATE empty_reference SET threshold=?,revision=? WHERE id=1",
+                       (threshold, "red-difference-v1:"+token_hex(16) if threshold is not None else None))
             self._reset_occupancy(db)
 
     def clear_empty_reference(self):

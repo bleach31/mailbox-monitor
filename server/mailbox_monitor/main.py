@@ -181,7 +181,7 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
         state, latest, today, rows, more = await run_in_threadpool(store.dashboard, now, page)
         manual = await run_in_threadpool(store.latest_manual, now)
         return HTMLResponse(render_dashboard(state, latest, today, rows, more, now, page,
-                                             store.battery_curve.estimate(latest["battery"]) if latest and store.battery_curve else None, manual=manual, observation_enabled=observation_enabled))
+                                             store.battery_curve.estimate(latest["battery"]) if latest and store.battery_curve else None, manual=manual, observation_enabled=observation_enabled, notification_configured=bool(notify)))
 
     @app.post(PREFIX + "/reference/set/{key}")
     async def set_reference(request: Request, key: str):
@@ -194,6 +194,35 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
             await run_in_threadpool(store.set_empty_reference, key, clock())
         except ValueError:
             raise HTTPException(422, "reference unavailable, too dark or low contrast")
+        return RedirectResponse(PREFIX + "/", status_code=303)
+
+    @app.post(PREFIX + "/reference/notification")
+    async def configure_reference_notification(request: Request):
+        await viewer(request)
+        require_origin(request)
+        if not observation_enabled:
+            raise HTTPException(409, "legacy calibrated detector enabled")
+        if request.headers.get("content-type", "").split(";")[0] != "application/x-www-form-urlencoded":
+            raise HTTPException(415, "form required")
+        data = bytearray()
+        try:
+            async with asyncio.timeout(5):
+                async for chunk in request.stream():
+                    if len(data)+len(chunk)>256:
+                        raise HTTPException(413, "form too large")
+                    data.extend(chunk)
+            fields = parse_qs(data.decode("utf-8"), max_num_fields=2, strict_parsing=True)
+            if fields == {"mode":["off"]}:
+                threshold = None
+            elif set(fields)=={"mode","threshold"} and fields["mode"]==["on"] and len(fields["threshold"])==1:
+                threshold = float(fields["threshold"][0])
+            else:
+                raise ValueError("invalid form")
+            await run_in_threadpool(store.configure_difference, threshold)
+        except TimeoutError:
+            raise HTTPException(408, "form deadline exceeded")
+        except (ValueError, UnicodeError, OverflowError):
+            raise HTTPException(422, "valid reference and threshold required")
         return RedirectResponse(PREFIX + "/", status_code=303)
 
     @app.post(PREFIX + "/reference/clear")

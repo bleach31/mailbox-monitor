@@ -57,3 +57,51 @@ def test_difference():
     assert difference_percent(p,p)==0
     assert difference_percent(p,red_profile(photo(True)))>0
     assert difference_percent(p,None) is None
+
+def test_notifications_enabled_only_after_configuration(tmp_path):
+    from mailbox_monitor.detector import UncalibratedDetector
+    t=datetime(2026,12,16,8,tzinfo=JST)
+    store=Store(tmp_path/"db",t)
+    empty, occupied=photo(),photo(True)
+    detector=UncalibratedDetector()
+    def ingest(hour, data):
+        at=t.replace(hour=hour)
+        return store.classify_and_ingest(at,lambda:at,str(hour),data,4010,-89,detector)
+    assert ingest(8,empty)=="accepted"
+    store.set_empty_reference(slot_key(t),t)
+    assert ingest(10,occupied)=="accepted"
+    assert store.pending() is None
+    store.configure_difference(10)
+    assert ingest(12,occupied)=="accepted"
+    assert store.pending()["event"]=="arrival"
+    store.mark_sent(store.pending()["id"])
+    assert ingest(14,occupied)=="accepted"
+    assert store.pending() is None
+    assert ingest(16,empty)=="accepted"
+    assert store.snapshot()[0]["occupancy"]=="EMPTY"
+    assert ingest(18,occupied)=="accepted"
+    assert store.pending()["event"]=="arrival"
+    store.configure_difference(None)
+    assert store.pending() is None
+    assert ingest(20,occupied)=="accepted"
+    assert store.snapshot()[0]["occupancy"]=="UNKNOWN"
+    assert store.pending() is None
+
+def test_notification_settings_http(tmp_path):
+    t=datetime(2026,12,16,14,tzinfo=JST)
+    store=Store(tmp_path/"db",t)
+    store.ingest(t,t,"empty",photo(),4010,-89,"UNKNOWN","test")
+    store.set_empty_reference(slot_key(t),t)
+    app=create_app(store,"d"*32,"p"*32,clock=lambda:t)
+    path="/mailbox/reference/notification"
+    origin={"Origin":"https://testserver"}
+    with TestClient(app,base_url="https://testserver") as client:
+        assert client.post(path,data={"mode":"on","threshold":"10"},headers=origin).status_code==401
+        assert client.post("/mailbox/login",data={"user":"viewer","password":"p"*32},headers=origin,follow_redirects=False).status_code==303
+        assert client.post(path,data={"mode":"on","threshold":"10"}).status_code==403
+        for bad in ("0","101","nan","inf"):
+            assert client.post(path,data={"mode":"on","threshold":bad},headers=origin).status_code==422
+        assert client.post(path,data={"mode":"on","threshold":"10"},headers=origin,follow_redirects=False).status_code==303
+        assert store.dashboard(t,1)[0]["observation"]["threshold"]==10
+        assert client.post(path,data={"mode":"off"},headers=origin,follow_redirects=False).status_code==303
+        assert store.dashboard(t,1)[0]["observation"]["threshold"] is None
