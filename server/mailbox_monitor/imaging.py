@@ -38,7 +38,8 @@ def _red_tone_lut():
     for (x0, y0), (x1, y1) in zip(RED_TONE_POINTS, RED_TONE_POINTS[1:]):
         for x in range(x0, x1 + 1):
             lut[x] = round(y0 + (y1-y0)*(x-x0)/(x1-x0))
-    return lut
+    # Do not round any non-saturated input up to pure white.
+    return [min(254, y) for y in lut[:-1]] + [255]
 
 RED_TONE_LUT = _red_tone_lut()
 
