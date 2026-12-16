@@ -15,3 +15,5 @@ python -m mailbox_monitor.evaluate /private/calibration /private/dataset /privat
 CSV列は sequence,image,occupancy,addition。時系列順で、画像パスは相対パス、occupancyはEMPTY/OCCUPIED/UNKNOWN、additionは0/1。
 
 結果が妥当なら [2つのComposeファイルを指定して起動](../deploy/README.md#校正済み環境の更新再作成) する。以後も同じ指定で更新する。写真や設定をGitにコミットしない。
+
+基準画像と評価画像にはWebUIの「補正前の画像（元の向き）」を使用する。表示専用のRチャンネル補正・回転・左右反転は認識処理には適用されない。
