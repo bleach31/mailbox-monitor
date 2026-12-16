@@ -40,7 +40,7 @@ def render_login():
 def img_url(row):
     return "/mailbox/images/" + quote(row["slot"], safe="")
 
-def render_dashboard(state, latest, today, rows, more, now, number, battery_percent=None, manual=None):
+def render_dashboard(state, latest, today, rows, more, now, number, battery_percent=None, manual=None, observation_enabled=False):
     local = now.astimezone(JST)
     activated = datetime.fromisoformat(state["activated"]) if state["activated"] else None
     received = {r["slot"] for r in today}
@@ -66,9 +66,32 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
     else:
         url = img_url(latest)
         image = f'<img class="image" alt="最新撮影画像（赤色照明補正・向き補正）" src="{url}?view=bright"><p class="label">赤色照明・向き補正 · <a href="{url}">補正前の画像（元の向き）</a></p>'
+    observation = state.get("observation") if observation_enabled else None
+    def reference_form(row):
+        if not observation_enabled or not row or not row["has_image"]:
+            return ""
+        key = quote(row["slot"], safe="")
+        return (f'<form method="post" action="/mailbox/reference/set/{key}">'
+                '<label><input type="checkbox" required> 空の郵便受けであることを確認</label>'
+                '<button>この画像を空の基準画像に設定</button></form>')
+    def score_text(row):
+        if not observation or not row or not row["has_image"]:
+            return ""
+        score = observation["scores"].get(row["slot"])
+        return " · 差分率 " + (f"{score:.2f}%" if score is not None else "計測不能")
+    if observation_enabled:
+        image += f'<p>{esc(score_text(latest))}</p>' + reference_form(latest)
+    reference_panel = ""
+    if observation_enabled:
+        detail = '<p>未登録。空の写真を選択してください。</p>'
+        if observation:
+            detail = (f'<p>基準撮影: {esc(local_time(observation["slot"]))}</p>'
+                      '<img class="image" alt="空の基準画像" src="/mailbox/images/reference?view=bright">'
+                      '<form method="post" action="/mailbox/reference/clear"><label><input type="checkbox" required> 基準画像を解除する</label><button>解除</button></form>')
+        reference_panel = '<h2>空の基準画像</h2><div class="panel"><p>差分率観測モード：投函判定・投函通知はまだ無効。</p>' + detail + '</div>'
     reason = REASONS.get(latest["reason"], latest["reason"]) if latest else None
     history = "".join(f'<li>{esc(local_time(r["slot"]))} — {esc(occupancy.get(r["occupancy"],r["occupancy"]))} '+
-                      (f'<a href="{img_url(r)}?view=bright">補正表示</a> / <a href="{img_url(r)}">補正前</a>' if r["has_image"] else "")+"</li>" for r in rows)
+                      (f'<a href="{img_url(r)}?view=bright">補正表示</a> / <a href="{img_url(r)}">補正前</a>' if r["has_image"] else "")+esc(score_text(r))+reference_form(r)+"</li>" for r in rows)
     prev = f'<a href="/mailbox/?page={number-1}">前へ</a>' if number>1 else "<span></span>"
     nxt = f'<a href="/mailbox/?page={number+1}">次へ</a>' if more else "<span></span>"
     def stat(label,value):
@@ -88,5 +111,5 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
 <p>通信: {esc(health.get(state["health"]))} / 監視: {"有効" if activated and now>=activated else "開始前"}</p>
 <p>最終正常判定: {esc(occupancy.get(state["last_known"]))} / 判定理由: {esc(reason)}</p>
 {image}<div class="grid">{values}</div></div>
-{battery_warning}{manual_panel}<h2>本日の撮影状況 (JST)</h2><div class="slots">{"".join(tiles)}</div>
+{battery_warning}{reference_panel}{manual_panel}<h2>本日の撮影状況 (JST)</h2><div class="slots">{"".join(tiles)}</div>
 <h2>撮影履歴 (30日)</h2><ul>{history}</ul><nav>{prev}<span>{number}</span>{nxt}</nav>""")

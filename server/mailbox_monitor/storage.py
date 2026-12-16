@@ -4,8 +4,9 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from .domain import JST, accepts, health_at, slot_key, transition
 from .battery import low_battery_state
+from .observation import red_profile, difference_percent
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 class Store:
     def __init__(self, path, activated=None, battery_curve=None):
@@ -30,6 +31,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY CHECK(id=1),
               activated TEXT NOT NULL, occupancy TEXT NOT NULL, last_known TEXT NOT NULL,
               health TEXT NOT NULL, battery_health TEXT NOT NULL DEFAULT \'UNKNOWN\');
+            CREATE TABLE IF NOT EXISTS empty_reference(id INTEGER PRIMARY KEY CHECK(id=1),
+              slot TEXT NOT NULL, registered TEXT NOT NULL, jpeg BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS viewer_session(digest TEXT PRIMARY KEY, expires TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY, event TEXT NOT NULL,
               slot TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
@@ -47,6 +50,9 @@ class Store:
                     WHERE old.sent=0 AND old.event='offline'
                     AND EXISTS (SELECT 1 FROM outbox AS later
                         WHERE later.event='recovered' AND later.id>old.id AND later.slot>=old.slot)""")
+            columns = {r["name"] for r in db.execute("PRAGMA table_info(state)")}
+            if "battery_health" not in columns:
+                db.execute("ALTER TABLE state ADD COLUMN battery_health TEXT NOT NULL DEFAULT 'UNKNOWN'")
             db.execute("INSERT OR IGNORE INTO state(id,activated,occupancy,last_known,health) VALUES(1,?,?,?,?)",
                        (slot_key(activated) if activated is not None else "", "UNKNOWN", "UNKNOWN", "UNKNOWN"))
             # First explicit enrollment enables an existing staging database.
@@ -190,7 +196,40 @@ class Store:
             latest = dict(latest) if latest else None
             if latest and latest["slot"] < cutoff:
                 latest["has_image"] = 0
+            reference = db.execute("SELECT slot,registered,jpeg FROM empty_reference WHERE id=1").fetchone()
+            if reference:
+                base = red_profile(reference["jpeg"])
+                scores = {}
+                keys = {r["slot"] for r in rows[:32] if r["has_image"]}
+                if latest and latest["has_image"]:
+                    keys.add(latest["slot"])
+                for key in keys:
+                    photo = db.execute("SELECT jpeg FROM capture WHERE slot=?", (key,)).fetchone()
+                    scores[key] = difference_percent(base, red_profile(photo["jpeg"]))
+                state["observation"] = {"slot": reference["slot"], "registered": reference["registered"], "scores": scores}
             return state, latest, today, rows[:32], len(rows)>32
+
+    def set_empty_reference(self, key, now):
+        with self.tx() as db:
+            row = db.execute("SELECT jpeg FROM capture WHERE slot=? AND slot>=? AND jpeg IS NOT NULL",
+                             (key, slot_key(now-timedelta(days=30)))).fetchone()
+            if row is None:
+                raise ValueError("capture unavailable")
+            if red_profile(row["jpeg"]) is None:
+                raise ValueError("reference too dark or low contrast")
+            db.execute("INSERT OR REPLACE INTO empty_reference VALUES(1,?,?,?)",
+                       (key, slot_key(now), row["jpeg"]))
+            self._reset_occupancy(db)
+
+    def clear_empty_reference(self):
+        with self.tx() as db:
+            db.execute("DELETE FROM empty_reference")
+            self._reset_occupancy(db)
+
+    @staticmethod
+    def _reset_occupancy(db):
+        db.execute("UPDATE state SET occupancy='UNKNOWN',last_known='UNKNOWN' WHERE id=1")
+        db.execute("UPDATE outbox SET cancelled=1 WHERE sent=0 AND event IN ('arrival','addition','unknown')")
 
     def ingest_manual(self, now, digest, jpeg, battery, rssi):
         # A single latest test photo, never included in scheduled capture/state.
@@ -208,6 +247,9 @@ class Store:
 
     def image(self, key, now):
         with self.tx() as db:
+            if key == "reference":
+                row = db.execute("SELECT jpeg FROM empty_reference WHERE id=1").fetchone()
+                return row[0] if row else None
             if key == "manual":
                 row = db.execute("SELECT jpeg FROM manual_capture WHERE received>=?",
                                  (slot_key(now-timedelta(days=30)),)).fetchone()

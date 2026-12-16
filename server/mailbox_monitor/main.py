@@ -29,7 +29,9 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
         raise ValueError("distinct credentials of at least 24 characters required")
     public_origin = validate_origin(public_origin)
     sessions = ViewerSessions(store, viewer_user, viewer_password, clock)
-    service = CaptureService(store, validate_jpeg, detector or UncalibratedDetector(), clock)
+    detector = detector or UncalibratedDetector()
+    service = CaptureService(store, validate_jpeg, detector, clock)
+    observation_enabled = isinstance(detector, UncalibratedDetector)
 
     async def maintenance():
         while True:
@@ -179,7 +181,29 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
         state, latest, today, rows, more = await run_in_threadpool(store.dashboard, now, page)
         manual = await run_in_threadpool(store.latest_manual, now)
         return HTMLResponse(render_dashboard(state, latest, today, rows, more, now, page,
-                                             store.battery_curve.estimate(latest["battery"]) if latest and store.battery_curve else None, manual=manual))
+                                             store.battery_curve.estimate(latest["battery"]) if latest and store.battery_curve else None, manual=manual, observation_enabled=observation_enabled))
+
+    @app.post(PREFIX + "/reference/set/{key}")
+    async def set_reference(request: Request, key: str):
+        await viewer(request)
+        require_origin(request)
+        if not observation_enabled:
+            raise HTTPException(409, "legacy calibrated detector enabled")
+        try:
+            parse_slot(key)
+            await run_in_threadpool(store.set_empty_reference, key, clock())
+        except ValueError:
+            raise HTTPException(422, "reference unavailable, too dark or low contrast")
+        return RedirectResponse(PREFIX + "/", status_code=303)
+
+    @app.post(PREFIX + "/reference/clear")
+    async def clear_reference(request: Request):
+        await viewer(request)
+        require_origin(request)
+        if not observation_enabled:
+            raise HTTPException(409, "legacy calibrated detector enabled")
+        await run_in_threadpool(store.clear_empty_reference)
+        return RedirectResponse(PREFIX + "/", status_code=303)
 
     @app.get(PREFIX + "/images/{key}")
     async def get_image(request: Request, key: str):
