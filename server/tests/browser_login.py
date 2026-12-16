@@ -12,6 +12,7 @@ import urllib.request
 from datetime import datetime,timedelta
 from io import BytesIO
 from PIL import Image
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from mailbox_monitor.domain import JST,slots,slot_key
 from mailbox_monitor.storage import Store
 from mailbox_monitor.imaging import validate_jpeg
@@ -117,7 +118,7 @@ def main():
                 latest=page.locator("#latest")
                 latest.get_by_text("差分画像を表示",exact=True).click()
                 expect(latest.get_by_alt_text("差分画像",exact=True)).to_be_visible()
-                assert latest.get_by_alt_text("差分画像",exact=True).evaluate("(im)=>im.complete && im.naturalWidth>0")
+                page.wait_for_function("document.querySelector(\'#latest img[alt=\"差分画像\"]\').complete && document.querySelector(\'#latest img[alt=\"差分画像\"]\').naturalWidth>0")
                 no_horizontal_overflow()
                 page.get_by_role("button",name="投函判定・通知を停止").click()
                 expect(page.get_by_text("差分率観測のみ",exact=False)).to_be_visible()
