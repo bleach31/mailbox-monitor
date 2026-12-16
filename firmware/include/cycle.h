@@ -6,7 +6,7 @@ namespace mailbox {
 constexpr uint32_t active_budget_ms=30000;
 constexpr int max_attempts=3;
 constexpr time_t earliest_valid_epoch=1704067200;
-constexpr int battery_cutoff_mv=3400;
+constexpr int battery_cutoff_mv=3200;
 constexpr bool battery_safe_mv(int mv){return mv>battery_cutoff_mv;}
 
 // Test cadence is aligned to wall-clock minutes, not one minute after upload.

@@ -58,7 +58,9 @@ int main(){
   }
   Fake low_manual;low_manual.manual=true;low_manual.slot=false;low_manual.fail_check=3;run_cycle(low_manual);
   assert(low_manual.has("cutoff")&&!low_manual.has("manual"));
-  static_assert(!battery_safe_mv(3400)&&!battery_safe_mv(0)&&battery_safe_mv(3401));
+  static_assert(battery_cutoff_mv==3200);
+  static_assert(!battery_safe_mv(3199)&&!battery_safe_mv(3200)&&!battery_safe_mv(0));
+  static_assert(battery_safe_mv(3201)&&battery_safe_mv(3400));
   static_assert(next_test_capture(1800000000)==1800000060);
   static_assert(next_test_capture(1800000059)==1800000060);
   static_assert(next_test_capture(1800000060)==1800000120);
