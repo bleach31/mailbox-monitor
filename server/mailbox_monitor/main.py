@@ -183,6 +183,54 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
         return HTMLResponse(render_dashboard(state, latest, today, rows, more, now, page,
                                              store.battery_curve.estimate(latest["battery"]) if latest and store.battery_curve else None, manual=manual, observation_enabled=observation_enabled, notification_configured=bool(notify)))
 
+    @app.post(PREFIX + "/monitor/{mode}")
+    async def monitor_setting(request: Request, mode: str):
+        await viewer(request)
+        require_origin(request)
+        if mode not in {"start","stop"}:
+            raise HTTPException(404,"unknown mode")
+        await run_in_threadpool(store.configure_monitor,mode=="start",clock())
+        return RedirectResponse(PREFIX+"/#settings",status_code=303)
+
+    @app.post(PREFIX + "/notifications/test")
+    async def test_notification(request: Request):
+        await viewer(request)
+        require_origin(request)
+        if not notify:
+            raise HTTPException(409,"ntfy not configured")
+        try:
+            await run_in_threadpool(store.queue_test,clock())
+        except ValueError:
+            raise HTTPException(429,"test notification already requested; retry after 60 seconds")
+        return RedirectResponse(PREFIX+"/#notifications",status_code=303)
+
+    @app.post(PREFIX + "/reference/roi")
+    async def set_roi(request: Request):
+        await viewer(request)
+        require_origin(request)
+        if not observation_enabled:
+            raise HTTPException(409,"legacy calibrated detector enabled")
+        if request.headers.get("content-type","").split(";")[0]!="application/x-www-form-urlencoded":
+            raise HTTPException(415,"form required")
+        data=bytearray()
+        try:
+            async with asyncio.timeout(5):
+                async for chunk in request.stream():
+                    if len(data)+len(chunk)>256:
+                        raise HTTPException(413,"form too large")
+                    data.extend(chunk)
+            fields=parse_qs(data.decode("utf-8"),max_num_fields=4,strict_parsing=True)
+            names=("left","top","right","bottom")
+            if set(fields)!=set(names) or any(len(fields[k])!=1 for k in names):
+                raise ValueError("invalid ROI")
+            roi=tuple(int(fields[k][0]) for k in names)
+            await run_in_threadpool(store.configure_roi,roi)
+        except TimeoutError:
+            raise HTTPException(408,"form deadline exceeded")
+        except (ValueError,UnicodeError,OverflowError):
+            raise HTTPException(422,"ROI must be within the image and usable")
+        return RedirectResponse(PREFIX+"/#reference",status_code=303)
+
     @app.post(PREFIX + "/reference/set/{key}")
     async def set_reference(request: Request, key: str):
         await viewer(request)
@@ -237,6 +285,13 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
     @app.get(PREFIX + "/images/{key}")
     async def get_image(request: Request, key: str):
         await viewer(request)
+        if request.query_params.get("view")=="difference":
+            if not observation_enabled:
+                raise HTTPException(404,"difference unavailable")
+            data=await run_in_threadpool(store.difference_view,key,clock())
+            if data is None:
+                raise HTTPException(404,"difference unavailable")
+            return Response(data,media_type="image/png")
         data = await run_in_threadpool(store.image, key, clock())
         if data is None:
             raise HTTPException(404, "not found")

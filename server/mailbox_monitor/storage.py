@@ -3,12 +3,12 @@ import sqlite3
 from secrets import token_hex
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from .domain import JST, accepts, health_at, slot_key, transition
+from .domain import JST, accepts, health_at, slot_key, transition, next_slot, slots, GRACE
 from .battery import low_battery_state
-from .observation import red_profile, difference_percent, classify_difference
+from .observation import red_profile, difference_percent, classify_difference, difference_image, parse_roi
 from .detector import UncalibratedDetector, Decision
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 class Store:
     def __init__(self, path, activated=None, battery_curve=None):
@@ -58,14 +58,18 @@ class Store:
                 db.execute("ALTER TABLE empty_reference ADD COLUMN threshold REAL")
             if "revision" not in reference_columns:
                 db.execute("ALTER TABLE empty_reference ADD COLUMN revision TEXT")
+            if "roi" not in reference_columns:
+                db.execute("ALTER TABLE empty_reference ADD COLUMN roi TEXT NOT NULL DEFAULT '0,0,100,100'")
             columns = {r["name"] for r in db.execute("PRAGMA table_info(state)")}
+            if "monitor_override" not in columns:
+                db.execute("ALTER TABLE state ADD COLUMN monitor_override INTEGER NOT NULL DEFAULT 0")
             if "battery_health" not in columns:
                 db.execute("ALTER TABLE state ADD COLUMN battery_health TEXT NOT NULL DEFAULT 'UNKNOWN'")
             db.execute("INSERT OR IGNORE INTO state(id,activated,occupancy,last_known,health) VALUES(1,?,?,?,?)",
                        (slot_key(activated) if activated is not None else "", "UNKNOWN", "UNKNOWN", "UNKNOWN"))
             # First explicit enrollment enables an existing staging database.
             if activated is not None:
-                db.execute("UPDATE state SET activated=?,health='UNKNOWN' WHERE id=1 AND activated=''",
+                db.execute("UPDATE state SET activated=?,health='UNKNOWN' WHERE id=1 AND activated='' AND monitor_override=0",
                            (slot_key(activated),))
             db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
@@ -100,7 +104,7 @@ class Store:
                 return "stale"
             state = db.execute("SELECT activated FROM state WHERE id=1").fetchone()
             revision = getattr(detector,"revision","injected")
-            reference = db.execute("SELECT jpeg,threshold,revision FROM empty_reference WHERE id=1").fetchone() if isinstance(detector, UncalibratedDetector) else None
+            reference = db.execute("SELECT jpeg,threshold,revision,roi FROM empty_reference WHERE id=1").fetchone() if isinstance(detector, UncalibratedDetector) else None
             if reference and reference["threshold"] is not None:
                 revision = reference["revision"]
             cutoff = state["activated"] if state["activated"] and key >= state["activated"] else ""
@@ -114,7 +118,7 @@ class Store:
                 prior_state = db.execute("SELECT last_known FROM state WHERE id=1").fetchone()[0]
                 latest_revision = db.execute("SELECT detector_revision FROM capture ORDER BY slot DESC LIMIT 1").fetchone()
                 known = prior_state if latest_revision and latest_revision[0] == revision else "UNKNOWN"
-                result = classify_difference(reference["jpeg"], jpeg, previous, reference["threshold"], known)
+                result = classify_difference(reference["jpeg"], jpeg, previous, reference["threshold"], known, parse_roi(reference["roi"]))
             else:
                 result = detector(jpeg, previous)
             return self._ingest(db,slot,now,digest,jpeg,battery,rssi,result.occupancy,result.reason,result.added,revision)
@@ -190,6 +194,44 @@ class Store:
                 self.enqueue(db, "offline", slot_key(due))
             db.execute("UPDATE state SET health=? WHERE id=1", (health,))
 
+    def configure_monitor(self, enabled, now):
+        with self.tx() as db:
+            state = db.execute("SELECT activated FROM state WHERE id=1").fetchone()
+            if enabled and state["activated"]:
+                return
+            start = slot_key(next_slot(now)) if enabled else ""
+            db.execute("UPDATE state SET activated=?,monitor_override=1,health='UNKNOWN' WHERE id=1", (start,))
+            self._reset_occupancy(db)
+            db.execute("UPDATE outbox SET cancelled=1 WHERE sent=0 AND event IN ('offline','recovered')")
+
+    def queue_test(self, now):
+        with self.tx() as db:
+            latest = db.execute("SELECT max(slot) FROM outbox WHERE event='test'").fetchone()[0]
+            if latest and latest > slot_key(now-timedelta(seconds=60)):
+                raise ValueError("test notification already requested")
+            self.enqueue(db,"test",slot_key(now))
+
+    def configure_roi(self, roi):
+        roi = parse_roi(roi)
+        value = ",".join(map(str,roi))
+        with self.tx() as db:
+            row = db.execute("SELECT jpeg,roi FROM empty_reference WHERE id=1").fetchone()
+            if not row or red_profile(row["jpeg"],roi) is None:
+                raise ValueError("reference or ROI unusable")
+            if row["roi"] == value:
+                return
+            db.execute("UPDATE empty_reference SET roi=?,threshold=NULL,revision=NULL WHERE id=1",(value,))
+            self._reset_occupancy(db)
+
+    def difference_view(self,key,now):
+        with self.tx() as db:
+            ref = db.execute("SELECT jpeg,roi FROM empty_reference WHERE id=1").fetchone()
+            current = db.execute("SELECT jpeg FROM capture WHERE slot=? AND slot>=? AND jpeg IS NOT NULL",
+                                 (key,slot_key(now-timedelta(days=30)))).fetchone()
+        if not ref or not current:
+            return None
+        return difference_image(ref["jpeg"],current["jpeg"],parse_roi(ref["roi"]))
+
     def snapshot(self):
         with self.tx() as db:
             state = dict(db.execute("SELECT * FROM state WHERE id=1").fetchone())
@@ -213,18 +255,33 @@ class Store:
             latest = dict(latest) if latest else None
             if latest and latest["slot"] < cutoff:
                 latest["has_image"] = 0
-            reference = db.execute("SELECT slot,registered,jpeg,threshold,revision FROM empty_reference WHERE id=1").fetchone()
+            reference = db.execute("SELECT slot,registered,jpeg,threshold,revision,roi FROM empty_reference WHERE id=1").fetchone()
+            # Copy the snapshot under lock; decode images outside the transaction.
+            photos = {}
             if reference:
-                base = red_profile(reference["jpeg"])
-                scores = {}
                 keys = {r["slot"] for r in rows[:32] if r["has_image"]}
                 if latest and latest["has_image"]:
                     keys.add(latest["slot"])
                 for key in keys:
                     photo = db.execute("SELECT jpeg FROM capture WHERE slot=?", (key,)).fetchone()
-                    scores[key] = difference_percent(base, red_profile(photo["jpeg"]))
-                state["observation"] = {"slot": reference["slot"], "registered": reference["registered"], "scores": scores, "threshold": reference["threshold"]}
-            return state, latest, today, rows[:32], len(rows)>32
+                    photos[key] = photo["jpeg"]
+            since = now-timedelta(days=7)
+            series = [dict(r) for r in db.execute("SELECT slot,battery,rssi FROM capture WHERE slot>=? AND slot<=? ORDER BY slot",(slot_key(since),slot_key(now)))]
+            notices = [dict(r) for r in db.execute("SELECT event,slot,sent,attempts,cancelled,next_attempt FROM outbox ORDER BY id DESC LIMIT 20")]
+        if reference:
+            roi = parse_roi(reference["roi"])
+            base = red_profile(reference["jpeg"],roi)
+            scores = {key:difference_percent(base,red_profile(photo,roi)) for key,photo in photos.items()}
+            state["observation"] = {"slot":reference["slot"],"registered":reference["registered"],"scores":scores,"threshold":reference["threshold"],"roi":roi}
+        due = []
+        if state["activated"]:
+            activated = datetime.fromisoformat(state["activated"])
+            for offset in range(8):
+                due.extend(slot_key(s) for s in slots(start.date()-timedelta(days=offset))
+                           if s>=max(since,activated) and s+GRACE<=now)
+        received = {r["slot"] for r in series}
+        state["statistics"] = {"series":series,"expected":len(due),"received":sum(k in received for k in due),"notices":notices}
+        return state, latest, today, rows[:32], len(rows)>32
 
     def set_empty_reference(self, key, now):
         with self.tx() as db:

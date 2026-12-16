@@ -257,7 +257,7 @@ def test_existing_outbox_migration_cancels_only_old_outage(tmp_path):
     store.mark_sent(store.pending()["id"])
     assert store.pending()["slot"]==dt(16).isoformat()
     with store.tx() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0]==5
+        assert db.execute("PRAGMA user_version").fetchone()[0]==6
     with store.tx() as db:
         rows=db.execute("SELECT cancelled FROM outbox WHERE event='offline' ORDER BY id").fetchall()
         assert [r[0] for r in rows]==[1,0]

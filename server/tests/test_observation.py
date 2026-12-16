@@ -105,3 +105,43 @@ def test_notification_settings_http(tmp_path):
         assert store.dashboard(t,1)[0]["observation"]["threshold"]==10
         assert client.post(path,data={"mode":"off"},headers=origin,follow_redirects=False).status_code==303
         assert store.dashboard(t,1)[0]["observation"]["threshold"] is None
+
+def test_operation_controls_and_roi(tmp_path):
+    t=datetime(2026,12,16,14,tzinfo=JST)
+    store=Store(tmp_path/"db",t)
+    store.ingest(t,t,"empty",photo(),4010,-89,"UNKNOWN","test")
+    store.set_empty_reference(slot_key(t),t)
+    store.configure_difference(10)
+    app=create_app(store,"d"*32,"p"*32,clock=lambda:t)
+    origin={"Origin":"https://testserver"}
+    with TestClient(app,base_url="https://testserver") as client:
+        assert client.post("/mailbox/monitor/stop",headers=origin).status_code==401
+        assert client.post("/mailbox/login",data={"user":"viewer","password":"p"*32},headers=origin,follow_redirects=False).status_code==303
+        assert client.post("/mailbox/monitor/stop").status_code==403
+        assert client.post("/mailbox/monitor/stop",headers=origin,follow_redirects=False).status_code==303
+        assert Store(tmp_path/"db",t).snapshot()[0]["activated"]==""
+        assert client.post("/mailbox/monitor/start",headers=origin,follow_redirects=False).status_code==303
+        assert store.snapshot()[0]["activated"]==slot_key(t.replace(hour=16))
+        assert client.post("/mailbox/notifications/test",headers=origin).status_code==409
+        path="/mailbox/reference/roi"
+        assert client.post(path,data={"left":99,"top":0,"right":100,"bottom":100},headers=origin).status_code==422
+        assert client.post(path,data={"left":0,"top":0,"right":90,"bottom":100},headers=origin,follow_redirects=False).status_code==303
+        state=store.dashboard(t,1)[0]
+        assert state["observation"]["roi"]==(0,0,90,100)
+        assert state["observation"]["threshold"] is None
+        diff=client.get("/mailbox/images/"+quote(slot_key(t),safe="")+"?view=difference")
+        assert diff.status_code==200 and diff.headers["content-type"]=="image/png"
+
+def test_queue_test_and_stats(tmp_path):
+    t=datetime(2026,12,16,14,tzinfo=JST)
+    store=Store(tmp_path/"db",t)
+    store.ingest(t,t,"empty",photo(),4010,-89,"UNKNOWN","test")
+    store.queue_test(t)
+    assert store.pending()["event"]=="test"
+    import pytest
+    with pytest.raises(ValueError):
+        store.queue_test(t+timedelta(seconds=30))
+    store.mark_sent(store.pending()["id"])
+    stats=store.dashboard(t+timedelta(hours=2,minutes=6),1)[0]["statistics"]
+    assert stats["received"]==1 and stats["expected"]==2
+    assert stats["notices"][0]["sent"]==1
