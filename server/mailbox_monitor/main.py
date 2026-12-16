@@ -113,7 +113,7 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
         except (ValueError, UnicodeError):
             raise HTTPException(400, "invalid login request")
         if token is None:
-            raise HTTPException(401, "authentication failed")
+            return HTMLResponse(render_login(error=True), status_code=401)
         await run_in_threadpool(sessions.revoke, request.cookies.get(COOKIE))
         response = RedirectResponse(PREFIX + "/", status_code=303)
         response.set_cookie(COOKIE, token, max_age=int(SESSION_TTL.total_seconds()),

@@ -41,3 +41,32 @@ def low_battery_state(previous,percent,mv=None):
     if previous!="LOW" and percent is not None and percent>=30 and (not valid_mv or mv>=3700):
         return "NORMAL",False
     return previous,False
+
+def warning_forecast(series, now):
+    """Rough days to 3.6 V, not battery lifetime or a state-of-charge estimate.
+
+    Compare same-time slots to reduce differences in temperature/load.
+    Suppress forecasts for sparse, stale, recharged or unstable data.
+    """
+    from datetime import datetime, timedelta
+    from statistics import median
+    points = [(datetime.fromisoformat(r["slot"]),r["battery"]) for r in series
+              if r["battery"] is not None and 2500<=r["battery"]<=4500]
+    if not points:
+        return None
+    points.sort()
+    latest,voltage=points[-1]
+    if now-latest>timedelta(hours=24) or latest-points[0][0]<timedelta(days=6):
+        return None
+    if voltage<=3600:
+        return 0
+    if any(b-a>100 for (_,a),(_,b) in zip(points,points[1:])):
+        return None
+    values=dict(points)
+    drops=[values[t-timedelta(days=1)]-v for t,v in points if t-timedelta(days=1) in values]
+    if len(drops)<12 or sum(d>0 for d in drops)<.75*len(drops):
+        return None
+    rate=median(drops)
+    if rate<5 or median(abs(d-rate) for d in drops)>rate*.5:
+        return None
+    return round((voltage-3600)/rate,1)

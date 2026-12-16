@@ -41,3 +41,17 @@ def test_voltage_warning_without_curve_in_test_and_scheduled_mode(tmp_path):
     later=start+timedelta(hours=2)
     store.ingest(later,later,"s2",b"x",3600,-80,"UNKNOWN","test")
     assert store.pending()["event"]=="low_battery"
+
+def test_warning_forecast():
+    from datetime import datetime,timedelta
+    from mailbox_monitor.battery import warning_forecast
+    from mailbox_monitor.domain import JST,slot_key
+    start=datetime(2026,12,16,8,tzinfo=JST)
+    series=[{"slot":slot_key(start+timedelta(days=d,hours=h)),"battery":4100-20*d}
+            for d in range(7) for h in (0,2,4)]
+    now=start+timedelta(days=6,hours=5)
+    assert warning_forecast(series,now)==19
+    assert warning_forecast(series[-5:],now) is None
+    series[-1]["battery"]=4200
+    assert warning_forecast(series,now) is None
+    assert warning_forecast(series,now+timedelta(days=2)) is None

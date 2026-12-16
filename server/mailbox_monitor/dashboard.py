@@ -37,8 +37,9 @@ def local_time(iso):
 def page(title, body):
     return f'<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)}</title><style>{CSS}</style>{body}</html>'
 
-def render_login():
-    return page("Mailbox Login", """<main class="login"><div class="panel"><div class="brandmark" aria-hidden="true">M</div><h1>Mailbox Monitor</h1><p class="label">郵便受けの見守りダッシュボード</p><form action="/mailbox/login" method="post">
+def render_login(error=False):
+    message = '<p class="notice" role="alert">ユーザー名またはパスワードが違います。</p>' if error else ""
+    return page("Mailbox Login", f"""<main class="login"><div class="panel"><div class="brandmark" aria-hidden="true">M</div><h1>Mailbox Monitor</h1><p class="label">郵便受けの見守りダッシュボード</p>{message}<form action="/mailbox/login" method="post">
 <label>ユーザー名 <input name="user" autocomplete="username" autocapitalize="none" required></label>
 <label>パスワード <input name="password" type="password" autocomplete="current-password" required></label>
 <button type="submit">ログイン</button></form></div><p class="label">Private mailbox · HTTPS</p></main>""")
@@ -84,7 +85,7 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
         if not observation or not row or not row["has_image"]:
             return ""
         score = observation["scores"].get(row["slot"])
-        return " · 差分率 " + (f"{score:.2f}%" if score is not None else "計測不能")
+        return " · 現在の基準との差分率 " + (f"{score:.2f}%" if score is not None else "計測不能")
     if observation_enabled:
         image += f'<p>{esc(score_text(latest))}</p>' + reference_form(latest)
         if observation and latest and observation["scores"].get(latest["slot"]) is not None:
@@ -171,10 +172,12 @@ def operations_panel(state,now,notification_configured):
     data=state.get("statistics",{"series":[],"expected":0,"received":0,"notices":[]})
     n,ok=data["expected"],data["received"]
     rate=f"{ok/n*100:.1f}% ({ok}/{n})" if n else "集計対象なし"
+    days=data.get("warning_days")
+    forecast=("3.6Vまでの参考予測：約 "+str(days)+" 日（直近の電圧低下傾向を外挿）") if days is not None else "3.6Vまでの参考予測：安定した実測データ不足"
     stats=(f'<h2 id="statistics">7日間の統計</h2><div class="panel"><span class="label">定時撮影成功率（現在の監視期間・期限経過枠）</span><span class="value">{rate}</span>'
            '<h3>電池電圧</h3>'+trend_chart(data["series"],"battery","mV",now)+
            '<h3>Wi-Fi RSSI</h3>'+trend_chart(data["series"],"rssi","dBm",now)+
-           '<p class="label">残り稼働日数は実測データが不足しているため未推定。</p></div>')
+           f'<p class="label">{esc(forecast)}。電池寿命・残量を保証する値ではありません。</p></div>')
     active=bool(state["activated"])
     status=("開始予定 "+local_time(state["activated"]) if datetime.fromisoformat(state["activated"])>now else "監視中") if active else "停止中"
     action="stop" if active else "start"

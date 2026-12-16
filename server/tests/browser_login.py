@@ -53,11 +53,20 @@ def main():
                 raise RuntimeError("test server not ready")
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch()
-                context = browser.new_context(ignore_https_errors=True)
+                context = browser.new_context(ignore_https_errors=True,viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
                 page = context.new_page()
                 page.goto(origin + "/mailbox/")
                 expect(page).to_have_url(origin + "/mailbox/login")
                 assert context.request.get(origin + "/mailbox/images/unknown").status == 401
+
+                def no_horizontal_overflow():
+                    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+                no_horizontal_overflow()
+                page.locator('input[name="user"]').fill("viewer")
+                page.locator('input[name="password"]').fill("wrong")
+                page.get_by_role("button",name="ログイン").click()
+                expect(page.get_by_role("alert")).to_be_visible()
 
                 def login():
                     page.locator('input[name="user"]').fill("viewer")
@@ -70,8 +79,14 @@ def main():
                     assert response.status == 303
                     expect(page).to_have_url(origin + "/mailbox/")
                     expect(page.get_by_role("button", name="ログアウト")).to_be_visible()
+                    no_horizontal_overflow()
 
                 login()
+                page.get_by_role("button",name="監視を開始").click()
+                expect(page.get_by_role("button",name="監視を停止")).to_be_visible()
+                page.get_by_role("button",name="監視を停止").click()
+                expect(page.get_by_role("button",name="監視を開始")).to_be_visible()
+                no_horizontal_overflow()
                 with page.expect_response(lambda r: r.url == origin + "/mailbox/logout"
                                           and r.request.method == "POST") as pending:
                     page.get_by_role("button", name="ログアウト").click()

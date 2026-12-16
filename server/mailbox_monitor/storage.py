@@ -4,7 +4,7 @@ from secrets import token_hex
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from .domain import JST, accepts, health_at, slot_key, transition, next_slot, slots, GRACE
-from .battery import low_battery_state
+from .battery import low_battery_state, warning_forecast
 from .observation import red_profile, difference_percent, classify_difference, difference_image, parse_roi
 from .detector import UncalibratedDetector, Decision
 
@@ -280,7 +280,7 @@ class Store:
                 due.extend(slot_key(s) for s in slots(start.date()-timedelta(days=offset))
                            if s>=max(since,activated) and s+GRACE<=now)
         received = {r["slot"] for r in series}
-        state["statistics"] = {"series":series,"expected":len(due),"received":sum(k in received for k in due),"notices":notices}
+        state["statistics"] = {"series":series,"expected":len(due),"received":sum(k in received for k in due),"notices":notices,"warning_days":warning_forecast(series,now)}
         return state, latest, today, rows[:32], len(rows)>32
 
     def set_empty_reference(self, key, now):
