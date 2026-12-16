@@ -1,91 +1,116 @@
-// Timer Camera F U082-F wall holder, rev C. Units mm.
-// Print with tape face on the build plate (as modelled). PETG preferred.
-// Source: https://docs.m5stack.com/ja/unit/TimerCamera-F
-// Nominal body 24 x 48 x 20 mm; lens projects a further 3.3 mm.
-body_w = 24;
-body_h = 48;
-body_d = 20;
-side_clearance = 0.20; // each side
-front_clearance = 0.20;
-base = 3;
-rail_wall = 2.2;
-lip = 1.8;
-rail_top = 23.5; // below the lens; center is 34 mm from the bottom
-bottom_gap = 0; // bottom edge seats directly against the stop
-port_opening = 15.6;
-arm_t = 1.8;
-arm_gap = 1.2;
-arm_height = 8;
-arm_root = 18;
-arm_root_end = 22;
-keeper_gap = 0.25;
-keeper_width = 8.2; // hook inner x-coordinate, engages the flat top edge
-keeper_length = 2.5;
-plate_end = body_h - 0.5;
-inside = body_w/2 + side_clearance;
-outside = inside + rail_wall;
-front = base + body_d + front_clearance;
-arm_x = outside + arm_gap;
-keeper_y = bottom_gap + body_h + keeper_gap;
-// LED faces the same direction as the camera (+Z). Flange seats underneath the collar.
-led_hole = 5.1;
-led_od = 9;
-led_x = -outside - 3.5;
-led_y = 19.5;
-led_top = front - 2;
-led_ring = 3;
-led_window = 6.5;
-led_window_top = led_top-led_ring;
-// A pair of 45 degree self-supporting lips. Device slides along Y.
-module right_rail(y0,y1) {
-    translate([0,y1,0]) rotate([90,0,0]) linear_extrude(height=y1-y0)
-        polygon([[inside,base-0.25],[outside,base-0.25],
-                 [outside,front+lip+0.8],[inside-lip,front+lip+0.8],
-                 [inside-lip,front+lip],[inside,front]]);
+/* M5Stack Timer Camera F (U082-F) · Rev N · one printed part · mm
+   Official M5 Hardware TimerCamera-F.stl: wide body x=[48,72], y=[46,94].
+   Here +Y = up in service, +Z = outward, camera back z=0 before base lift.
+   Put the flat tape face on the bed as supplied. Do not tape the spring.
+   Fit LED and insulated cable through REAR before applying tape. No cross-pins.
+   Lower the camera from above, Grove downward. Pull the left tab gently left
+   until clear (about 3.2 mm); do the same to remove camera vertically.
+*/
+$fn=96;
+flat_depth=20; front_play=.40; side_play=.40;
+lamp_diameter=5; flange_diameter=6; flange_thickness=1;
+preview=false;
+test_release=0;          // CAD check only; always print at zero.
+test_component="dock";  // CAD check only: dock / fixed / latch.
+base=2.4; w=24; h=48; wall=2.50;
+C=w+11.12; lens_y=34; led_y=lens_y; low=led_y-28.50; top=led_y+8;
+barrel_r=lamp_diameter/2+.13;
+snug_r=barrel_r-.08;              // Rev L nominal Ø5.10 x 0.95 unchanged
+flange_r=flange_diameter/2+.18;
+post=9.80+2.40;                   // move seat towards the light by 2.4
+front=post+flange_thickness+.18;
+throat=front+flange_r-barrel_r;
+face=throat+1.40;                 // cut back 1.62 relative to Rev L lens
+assert(flat_depth>=19 && flat_depth<=22 && side_play>=.22 && front_play>=0);
+assert(flange_diameter/2>barrel_r+.15 && flange_r<3.65);
+assert(flange_thickness>=.65 && flange_thickness<=1.70);
+
+module slab(a,b,c,d,z,t) { translate([a,c,z]) cube([b-a,d-c,t]); }
+module plate(a,b,c,d,z,t,r) {
+    hull() for(x=[a+r,b-r]) for(y=[c+r,d-r]) translate([x,y,z]) cylinder(h=t,r=r);
 }
-module rails(y0,y1) {
-    right_rail(y0,y1);
-    mirror([1,0,0]) right_rail(y0,y1);
+module profile(pts,y0,y1) {
+    translate([0,y1,0])rotate([90,0,0])
+        linear_extrude(height=y1-y0,convexity=6) polygon(pts);
 }
-module bottom_stop() {
-    // Central cutout leaves USB-C and HY2.0-4P access. Remove to charge if plug is large.
-    translate([port_opening/2,-2.4,base-0.25])
-        cube([outside-port_opening/2,2.4,8.25]);
+module side(right=false) {
+    translate([right ? w+side_play : -side_play,0,0])
+           scale([right ? -1:1,1,1]) children();
 }
-module holder() {
-    union() {
-        // Flat uninterrupted adhesive surface; don't extend tape under flexible arm.
-        translate([-outside,-2.4,0]) cube([2*outside,plate_end+2.4,base]);
-        bottom_stop(); mirror([1,0,0]) bottom_stop();
-        // Side button area y=5..15.5 remains open; upper half and lens unobstructed.
-        rails(0,4.5);
-        rails(15.5,rail_top);
-        // In-plane PETG cantilever, free of plate beyond root.
-        translate([outside-0.5,arm_root,0])
-            cube([arm_gap+arm_t+0.5,arm_root_end-arm_root,arm_height]);
-        translate([arm_x,arm_root,0])
-            cube([arm_t,keeper_y+keeper_length-arm_root,arm_height]);
-        // Hook crosses top edge but is not bonded to plate (plate ends at y=47.5).
-        translate([keeper_width,keeper_y,0])
-            cube([arm_x+arm_t-keeper_width,keeper_length,arm_height]);
+module cradle() {
+    f=flat_depth+front_play;
+    // Keep the side key at y=7..12 accessible. Front lips only at the tail.
+    plate(-2.97,C-8.14,.00,h-.35,-base,base,1.15);
+    for(right=[false,true]) side(right) {
+        profile([[-wall,-.2],[0,-.2],[0,f-1.3],[2.7,f+1.4],
+                 [2.7,f+2.62],[-wall+.8,f+2.62],[-wall,f+1.82]],13.5,23.5);
+        // Keep only the LED-side entrance guide. Latch-side guide removed.
+        if(right) plate(-2.30,0,30,43.5,-.15,9.15,.7);
+    }
+    // Split end stops: no crossbar at the port. The official shell rests at Y=0.
+    for(a=[-.55,w-4.25]){
+        plate(a,a+4.80,-2.8,1.95,-base,base,.72);
+        plate(a,a+4.80,-2.8,0,-.25,13.75,.52);
+    }
+    // A stout root outside the camera. Free leaf not backed by the tape pad.
+    plate(-5.75,-1.0,13.5,20.54,-base,base+5.73,.95);
+}
+function bend(p,d) = [p.x-d*pow(min(1,max(0,(p.y-20.6)/28.5)),1.55),p.y];
+module latch(d=0){
+    // Constant thickness free span, bends to left parallel to bed. Rounded root.
+    leaf=[[-5.65,15.2],[-1.7,15.2],[-1.7,19.0],[-3.15,20.6],
+          [-3.70,22.4],[-3.70,51.2],[-5.25,51.2],[-5.25,22.4],[-5.65,20.6]];
+    tooth=[[-5.05,47.5],[-3.75,47.5],[-3.35,48.38],[2.35,48.38],
+           [2.35,49.20],[-1.35,54.25],[-5.05,54.25]];
+    pad=[[-7.65,45.85],[-4.55,45.85],[-4.25,47.9],[-3.90,54.25],
+         [-7.65,54.25]];
+    translate([0,0,-base]){
+        linear_extrude(height=base+5.65)
+            offset(r=.52)offset(delta=-.52) polygon([for(p=leaf) bend(p,d)]);
+        linear_extrude(height=base+8.75)
+            offset(r=.25)offset(delta=-.25) polygon([for(p=tooth) bend(p,d)]);
+        linear_extrude(height=base+10.05)
+            offset(r=.75)offset(delta=-.75) polygon([for(p=pad) bend(p,d)]);
     }
 }
-module led_holder() {
-    difference() {
-        translate([led_x,led_y,0]) cylinder(d=led_od,h=led_top,$fn=96);
-        // Insert the dome upward from the side window. The flange is retained
-        // below the collar; the lower cavity clears the flange and solder joints.
-        translate([led_x,led_y,led_window_top-0.1]) cylinder(d=led_hole,h=led_ring+0.2,$fn=96);
-        translate([led_x,led_y,-0.1]) cylinder(d=led_window,h=led_window_top+0.1,$fn=96);
-        translate([led_x-led_od/2-0.1,led_y-led_window/2,-0.1])
-            cube([led_od/2+0.1,led_window,led_window_top+0.1]);
-        // Lead-in chamfer at the underside of the collar.
-        translate([led_x,led_y,led_window_top-0.01]) cylinder(d1=led_hole+0.6,d2=led_hole,h=0.31,$fn=96);
+module lamp_dock(){
+    difference(){
+        union(){
+            plate(-10.45,7.70,low,top,-base,base,1.65);
+            profile([[-7.50,-base+.06],[7.50,-base+.06],[7.50,8.65],
+                     [0,15.05],[-7.50,8.65]],low+.35,led_y-3.90);
+            plate(-5.50,5.50,led_y-6.45,led_y+3,-.18,5.65,1.20);
+            translate([0,led_y,-.2]) cylinder(r=5.65,h=face-1.8);
+            translate([0,led_y,face-2.04])cylinder(r1=5.65,r2=3.80,h=2.04);
+        }
+        // Entire rear open. Full 10.4 x 9.65 minimum under a 45-degree gable.
+        profile([[-5.2,-base-.3],[5.2,-base-.3],[5.2,7.25],[0,12.45],[-5.2,7.25]],
+              low-.25,led_y-5.10);
+        profile([[-3.25,-base-.3],[3.25,-base-.3],[3.25,1.2],[0,4.45],[-3.25,1.2]],
+              led_y-5.30,led_y+.70);
+        translate([0,led_y,-base-.01])cylinder(h=.7,r1=flange_r+.52,r2=flange_r);
+        translate([0,led_y,-base+.65])cylinder(h=front+base-.61,r=flange_r);
+        translate([0,led_y,front])cylinder(h=throat-front+.02,r1=flange_r,r2=barrel_r);
+        translate([0,led_y,throat-.02])cylinder(h=.31,r1=barrel_r,r2=snug_r);
+        translate([0,led_y,throat+.27])cylinder(h=.95,r=snug_r);
+        translate([0,led_y,throat+1.20])cylinder(h=.25,r1=snug_r,r2=snug_r+.17);
+        // Two belt slots only, for strain relief on the INSULATED cable bundle.
+        for(x=[-3.90,3.90])slab(x-.73,x+.73,low+4.15,low+7.65,-base-.3,21);
     }
 }
-assert(side_clearance>0 && front_clearance>0 && lip>0);
-assert(rail_top < body_h-14-18.1/2+bottom_gap);
-assert(plate_end < keeper_y);
-assert(led_x+led_hole/2 < -outside);
-assert(led_x+led_od/2 > -outside);
-union(){holder();led_holder();}
+translate([0,0,base]){
+    if(test_component!="latch"){
+        cradle();
+        translate([C,0,0])lamp_dock();
+    }
+    if(test_component!="fixed")latch(test_release);
+    if(preview){
+        %color("#526581")plate(0,w,0,h,0,flat_depth,3);
+        %color("#122030")translate([12,lens_y,flat_depth])cylinder(d=18,h=2.4);
+        %color("#e38a28")translate([C,led_y,front+.15-flange_thickness]){
+            cylinder(d=flange_diameter,h=flange_thickness);
+            cylinder(d=lamp_diameter,h=6.4);
+            translate([0,0,6.4])sphere(d=lamp_diameter);
+        }
+    }
+}
