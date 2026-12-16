@@ -36,5 +36,7 @@ def test_manual_does_not_touch_state(tmp_path):
     store = Store(tmp_path/"db",now.replace(hour=8,minute=0))
     before = store.snapshot()
     store.ingest_manual(now,"test",b"jpeg",3900,-50)
+    # Manual photos update battery health only, not scheduled state/history.
+    before[0]["battery_health"]="NORMAL"
     assert store.snapshot() == before
     assert store.pending() is None
