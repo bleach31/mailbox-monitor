@@ -33,6 +33,7 @@ def test_reference_observation(tmp_path):
         assert client.post(path,headers=origin).status_code==401
         assert client.post("/mailbox/login",data={"user":"viewer","password":"p"*32},headers=origin,follow_redirects=False).status_code==303
         assert client.post(path).status_code==403
+        assert client.post(path,data={"revision":"none"},headers=origin).status_code==422
         assert client.post(path,data={"revision":"none","confirm":"yes"},headers=origin,follow_redirects=False).status_code==303
         assert client.get("/mailbox/images/reference").content==original
         assert client.get("/mailbox/images/reference?view=bright").status_code==200

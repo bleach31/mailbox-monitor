@@ -265,7 +265,7 @@ class Store:
 
     def dashboard(self, now, page):
         """Consistent snapshot; image history pagination independent of latest capture."""
-        fields = "slot,received,battery,rssi,occupancy,reason,jpeg IS NOT NULL AS has_image"
+        fields = "slot,received,battery,rssi,occupancy,reason,detector_revision,jpeg IS NOT NULL AS has_image"
         start = now.astimezone(JST).replace(hour=0,minute=0,second=0,microsecond=0)
         end = start+timedelta(days=1)
         with self.tx() as db:

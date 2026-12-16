@@ -9,6 +9,12 @@ import sys
 import tempfile
 import time
 import urllib.request
+from datetime import datetime,timedelta
+from io import BytesIO
+from PIL import Image
+from mailbox_monitor.domain import JST,slots,slot_key
+from mailbox_monitor.storage import Store
+from mailbox_monitor.imaging import validate_jpeg
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -87,6 +93,37 @@ def main():
                 page.get_by_role("button",name="監視を停止").click()
                 expect(page.get_by_role("button",name="監視を開始")).to_be_visible()
                 no_horizontal_overflow()
+                # Seed an actual asymmetric photograph in the server DB, then
+                # exercise native authenticated form submissions on mobile.
+                now=datetime.now(JST)
+                candidates=[s for d in (now.date()-timedelta(days=1),now.date()) for s in slots(d) if s<=now]
+                slot=max(candidates)
+                photo=Image.new("RGB",(64,48),(40,5,2))
+                photo.paste((100,10,5),(0,0,32,24))
+                buf=BytesIO()
+                photo.save(buf,"JPEG")
+                Store(root/"mailbox.sqlite").ingest(slot,now,"browser-photo",validate_jpeg(buf.getvalue()),4010,-89,"UNKNOWN","detector_not_calibrated")
+                page.goto(origin+"/mailbox/")
+                latest=page.locator("#latest")
+                latest.get_by_text("基準画像に設定",exact=True).click()
+                latest.get_by_label("空の郵便受けであることを確認").check()
+                latest.get_by_role("button",name="この画像を空の基準画像に設定").click()
+                expect(page.get_by_text("基準撮影:",exact=False)).to_be_visible()
+                page.get_by_text("判定範囲（ROI）",exact=True).click()
+                page.locator('input[name="right"]').fill("90")
+                page.get_by_role("button",name="判定範囲を保存").click()
+                page.get_by_role("button",name="差分判定・通知を有効化").click()
+                expect(page.get_by_text("差分判定有効（試験運用）",exact=False)).to_be_visible()
+                latest=page.locator("#latest")
+                latest.get_by_text("差分画像を表示",exact=True).click()
+                expect(latest.get_by_alt_text("差分画像",exact=True)).to_be_visible()
+                assert latest.get_by_alt_text("差分画像",exact=True).evaluate("(im)=>im.complete && im.naturalWidth>0")
+                no_horizontal_overflow()
+                page.get_by_role("button",name="投函判定・通知を停止").click()
+                expect(page.get_by_text("差分率観測のみ",exact=False)).to_be_visible()
+                page.get_by_label("基準画像を解除する").check()
+                page.get_by_role("button",name="解除",exact=True).click()
+                expect(page.get_by_text("未登録。空の写真を選択してください。")).to_be_visible()
                 with page.expect_response(lambda r: r.url == origin + "/mailbox/logout"
                                           and r.request.method == "POST") as pending:
                     page.get_by_role("button", name="ログアウト").click()

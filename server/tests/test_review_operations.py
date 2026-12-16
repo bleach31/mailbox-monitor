@@ -97,3 +97,30 @@ def test_stale_reference_and_test_expiry(tmp_path):
     s.queue_test(at()+timedelta(minutes=1))
     assert s.pending()["slot"]==slot_key(at()+timedelta(minutes=1))
     assert s.pending(at()+timedelta(minutes=11)) is None
+
+def test_roi_uses_display_coordinates():
+    from mailbox_monitor.observation import red_profile,difference_percent
+    im=Image.new("RGB",(100,80),(40,5,2))
+    # Gradient remains in both halves; a patch in sensor bottom-right
+    # belongs only to display top-left after TRANSVERSE.
+    for x in range(100):
+        im.paste((40+x//2,5,2),(x,0,x+1,80))
+    before=BytesIO()
+    im.save(before,"JPEG",quality=100)
+    im.paste((200,5,2),(75,60,100,80))
+    after=BytesIO()
+    im.save(after,"JPEG",quality=100)
+    a,b=before.getvalue(),after.getvalue()
+    assert difference_percent(red_profile(a,(0,0,50,50)),red_profile(b,(0,0,50,50)))>10
+    assert difference_percent(red_profile(a,(50,50,100,100)),red_profile(b,(50,50,100,100)))==0
+
+def test_roi_revision_survives_restart(tmp_path):
+    s=Store(tmp_path/"db",at())
+    s.ingest(at(),at(),"1",photo(),4000,-89,"UNKNOWN","test")
+    s.set_empty_reference(slot_key(at()),at())
+    rev=s.dashboard(at(),1)[0]["observation"]["revision"]
+    s.configure_roi((0,0,90,100),rev)
+    config=s.dashboard(at(),1)[0]["observation"]
+    restored=Store(tmp_path/"db").dashboard(at(),1)[0]["observation"]
+    assert restored==config
+    assert restored["revision"]!=rev

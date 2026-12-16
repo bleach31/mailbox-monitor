@@ -122,8 +122,11 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
         transport = "ntfy設定済み" if notification_configured else "ntfy未設定（スマホ通知なし）"
         reference_panel = f'<h2 id="reference">空の基準画像</h2><div class="panel"><p>{mode} / {transport}</p>' + detail + '</div>'
     reason = REASONS.get(latest["reason"], latest["reason"]) if latest else None
+    configured_revision = observation["revision"] if observation and observation["threshold"] is not None else "uncalibrated-v1"
     if latest and state["occupancy"]=="UNKNOWN" and state["last_known"]=="UNKNOWN" and (
-            latest["occupancy"]!="UNKNOWN" or (observation and latest["slot"]<=observation["registered"])):
+            latest["occupancy"]!="UNKNOWN"
+            or (observation_enabled and latest.get("detector_revision")!=configured_revision)
+            or (activated and latest["slot"]<slot_key(activated))):
         reason = "設定変更後の定時撮影を待っています。"
     history = "".join(f'<li>{esc(local_time(r["slot"]))} — {esc(occupancy.get(r["occupancy"],r["occupancy"]))} '+
                       (f'<a href="{img_url(r)}?view=bright">補正表示</a> / <a href="{img_url(r)}">補正前</a>' if r["has_image"] else "")+esc(score_text(r))+
