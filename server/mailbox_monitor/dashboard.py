@@ -37,6 +37,9 @@ def local_time(iso):
 def page(title, body):
     return f'<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)}</title><style>{CSS}</style>{body}</html>'
 
+def render_settings_error(message):
+    return page("Mailbox Monitor", f'<main class="login"><div class="panel"><h1>設定を変更できませんでした</h1><p role="alert">{esc(message)}</p><a class="button" href="/mailbox/#settings">設定へ戻る</a></div></main>')
+
 def render_login(error=False):
     message = '<p class="notice" role="alert">ユーザー名またはパスワードが違います。</p>' if error else ""
     return page("Mailbox Login", f"""<main class="login"><div class="panel"><div class="brandmark" aria-hidden="true">M</div><h1>Mailbox Monitor</h1><p class="label">郵便受けの見守りダッシュボード</p>{message}<form action="/mailbox/login" method="post">
@@ -117,6 +120,9 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
         transport = "ntfy設定済み" if notification_configured else "ntfy未設定（スマホ通知なし）"
         reference_panel = f'<h2 id="reference">空の基準画像</h2><div class="panel"><p>{mode} / {transport}</p>' + detail + '</div>'
     reason = REASONS.get(latest["reason"], latest["reason"]) if latest else None
+    if latest and state["occupancy"]=="UNKNOWN" and state["last_known"]=="UNKNOWN" and (
+            latest["occupancy"]!="UNKNOWN" or (observation and latest["slot"]<=observation["registered"])):
+        reason = "設定変更後の定時撮影を待っています。"
     history = "".join(f'<li>{esc(local_time(r["slot"]))} — {esc(occupancy.get(r["occupancy"],r["occupancy"]))} '+
                       (f'<a href="{img_url(r)}?view=bright">補正表示</a> / <a href="{img_url(r)}">補正前</a>' if r["has_image"] else "")+esc(score_text(r))+
                       (f' / <a href="{img_url(r)}?view=difference">差分画像</a>' if observation and observation["scores"].get(r["slot"]) is not None else "")+
@@ -136,9 +142,10 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
         manual_panel = f'<h2>手動撮影（テスト）</h2><div class="panel"><p>定時撮影・郵便物判定・未着監視には反映しません。低電圧の充電警告のみ通知します。</p><img class="image" alt="手動撮影画像（赤色照明補正・向き補正）" src="/mailbox/images/manual?view=bright"><p class="label">赤色照明・向き補正 · <a href="/mailbox/images/manual">補正前の画像（元の向き）</a></p><div class="grid">{manual_values}</div></div>'
     battery_warning = '<p class="panel">電池電圧低下：充電してください。</p>' if state.get("battery_health")=="LOW" else ""
     extras = operations_panel(state,now,notification_configured)
-    return page("Mailbox Monitor", f"""<header><h1>Mailbox Monitor</h1><form action="/mailbox/logout" method="post"><button>ログアウト</button></form></header><nav class="tabs"><a href="#latest">最新</a><a href="#statistics">統計</a><a href="#history">履歴</a><a href="#settings">設定</a><a href="#notifications">通知</a></nav>
+    monitor_label = "停止中" if activated is None else "有効" if now>=activated else "開始予定"
+    return page("Mailbox Monitor", f"""<header><h1>Mailbox Monitor</h1><form action="/mailbox/logout" method="post"><button>ログアウト</button></form></header><nav class="tabs"><a href="#latest">最新</a><a href="#statistics">統計</a><a href="#history">履歴</a><a href="#settings">設定</a><a href="#notifications">通知</a><a href="/mailbox/">更新</a></nav>
 <div class="panel" id="latest"><span class="label">最後の画像による判定</span><span class="value">{esc(occupancy.get(state["occupancy"]))}</span>
-<p>通信: {esc(health.get(state["health"]))} / 監視: {"有効" if activated and now>=activated else "開始前"}</p>
+<p>通信: {esc(health.get(state["health"]))} / 監視: {monitor_label}</p>
 <p>最終正常判定: {esc(occupancy.get(state["last_known"]))} / 判定理由: {esc(reason)}</p>
 {image}<div class="grid">{values}</div></div>
 {battery_warning}<h2>本日の撮影状況 (JST)</h2><div class="slots">{"".join(tiles)}</div>
@@ -160,7 +167,7 @@ def trend_chart(series, key, unit, now):
     coords=[xy(t,v) for t,v in points]
     path=""
     for i,(x,y) in enumerate(coords):
-        cmd="M" if i==0 or (points[i][0]-points[i-1][0]).total_seconds()>3*3600 else "L"
+        cmd="M" if i==0 or next_slot(points[i-1][0]) != points[i][0] else "L"
         path+=f"{cmd}{x:.1f} {y:.1f} "
     dots="".join(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="2.5"/>' for x,y in coords)
     return (f'<p class="label">最新 {points[-1][1]} {unit} · 最小 {low} / 最大 {high}</p>'

@@ -1,0 +1,82 @@
+from datetime import datetime,timedelta
+from threading import Thread,Event
+from io import BytesIO
+from PIL import Image
+from mailbox_monitor.domain import JST,slot_key
+from mailbox_monitor.storage import Store
+from mailbox_monitor.delivery import deliver_one
+from mailbox_monitor.detector import UncalibratedDetector
+from mailbox_monitor.observation import difference_image
+from mailbox_monitor.dashboard import render_dashboard
+
+def at(h=8):
+    return datetime(2026,12,16,h,tzinfo=JST)
+
+def photo(dark=False):
+    im=Image.new("RGB",(64,48),(0,0,0) if dark else (40,5,2))
+    if not dark:
+        im.paste((100,5,2),(0,0,32,24))
+    b=BytesIO()
+    im.save(b,"JPEG")
+    return b.getvalue()
+
+def test_first_unusable_frame_reports_once(tmp_path):
+    s=Store(tmp_path/"db",at())
+    d=UncalibratedDetector()
+    def put(h,jpeg):
+        return s.classify_and_ingest(at(h),lambda:at(h),str(h),jpeg,4000,-89,d)
+    assert put(8,photo())=="accepted"
+    s.set_empty_reference(slot_key(at()),at())
+    s.configure_difference(10)
+    assert put(10,photo(True))=="accepted"
+    assert s.pending()["event"]=="unknown"
+    s.mark_sent(s.pending()["id"])
+    assert put(12,photo(True))=="accepted"
+    assert s.pending() is None
+
+def test_recharge_cancels_unsent_warning(tmp_path):
+    s=Store(tmp_path/"db")
+    s.ingest_manual(at(),"low",b"x",3500,-89)
+    assert s.pending()["event"]=="low_battery"
+    s.ingest_manual(at(10),"charged",b"x",4000,-89)
+    assert s.pending() is None
+    assert s.snapshot()[0]["battery_health"]=="NORMAL"
+    assert s.dashboard(at(10),1)[0]["statistics"]["notices"][0]["cancelled"]==1
+
+def test_operator_stop_serializes_with_delivery(tmp_path):
+    s=Store(tmp_path/"db",at())
+    s.ingest(at(),at(),"1",b"x",4000,-89,"OCCUPIED","test")
+    started,release,stopped=Event(),Event(),Event()
+    def notify(item):
+        started.set()
+        assert release.wait(5)
+    sender=Thread(target=lambda:deliver_one(s,notify,at))
+    def stop():
+        s.configure_monitor(False,at())
+        stopped.set()
+    sender.start()
+    assert started.wait(2)
+    operator=Thread(target=stop)
+    operator.start()
+    try:
+        assert not stopped.wait(.05)
+    finally:
+        release.set()
+        sender.join(5)
+        operator.join(5)
+    assert stopped.is_set()
+    assert s.pending() is None
+    assert s.snapshot()[0]["activated"]==""
+
+def test_roi_difference_aspect_ratio():
+    with Image.open(BytesIO(difference_image(photo(),photo(),(0,0,50,100)))) as im:
+        assert im.height==320 and im.width==120
+
+def test_paused_label_and_reset_reason(tmp_path):
+    s=Store(tmp_path/"db",at())
+    s.ingest(at(),at(),"1",photo(),4000,-89,"OCCUPIED","test")
+    s.set_empty_reference(slot_key(at()),at())
+    s.configure_monitor(False,at())
+    html=render_dashboard(*s.dashboard(at(),1),at(),1,observation_enabled=True)
+    assert "監視: 停止中" in html
+    assert "設定変更後の定時撮影を待っています" in html

@@ -19,7 +19,7 @@ from .detector import UncalibratedDetector, load_detector
 from .battery import load_curve
 from .storage import Store
 from .ntfy import notifier
-from .dashboard import render_dashboard, render_login
+from .dashboard import render_dashboard, render_login, render_settings_error
 
 log = logging.getLogger(__name__)
 PREFIX = "/mailbox"
@@ -201,7 +201,7 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
         try:
             await run_in_threadpool(store.queue_test,clock())
         except ValueError:
-            raise HTTPException(429,"test notification already requested; retry after 60 seconds")
+            return HTMLResponse(render_settings_error("試験通知は60秒に1回送信できます。"),status_code=429)
         return RedirectResponse(PREFIX+"/#notifications",status_code=303)
 
     @app.post(PREFIX + "/reference/roi")
@@ -228,7 +228,7 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
         except TimeoutError:
             raise HTTPException(408,"form deadline exceeded")
         except (ValueError,UnicodeError,OverflowError):
-            raise HTTPException(422,"ROI must be within the image and usable")
+            return HTMLResponse(render_settings_error("範囲は0〜100%で幅・高さ各10%以上、明暗差のある範囲を指定してください。"),status_code=422)
         return RedirectResponse(PREFIX+"/#reference",status_code=303)
 
     @app.post(PREFIX + "/reference/set/{key}")
@@ -241,7 +241,7 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
             parse_slot(key)
             await run_in_threadpool(store.set_empty_reference, key, clock())
         except ValueError:
-            raise HTTPException(422, "reference unavailable, too dark or low contrast")
+            return HTMLResponse(render_settings_error("写真が保存期間外、または暗すぎる・明暗差が小さいため基準画像にできません。"),status_code=422)
         return RedirectResponse(PREFIX + "/", status_code=303)
 
     @app.post(PREFIX + "/reference/notification")
@@ -270,7 +270,7 @@ def create_app(store, device_token, viewer_password, viewer_user="viewer", clock
         except TimeoutError:
             raise HTTPException(408, "form deadline exceeded")
         except (ValueError, UnicodeError, OverflowError):
-            raise HTTPException(422, "valid reference and threshold required")
+            return HTMLResponse(render_settings_error("基準画像を登録し、0.1〜100%の閾値を入力してください。"),status_code=422)
         return RedirectResponse(PREFIX + "/", status_code=303)
 
     @app.post(PREFIX + "/reference/clear")

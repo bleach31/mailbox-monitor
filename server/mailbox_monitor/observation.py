@@ -72,6 +72,12 @@ def difference_image(reference,current,roi=FULL_ROI):
     im.putdata([(250,85,65) if abs(a-b)>=PIXEL_DELTA else (b//2,)*3
                 for a,b in zip(base[1],cur[1],strict=True)])
     im=im.transpose(Image.Transpose.TRANSVERSE)
+    w,h=base[0]
+    left,top,right,bottom=parse_roi(roi)
+    display_w=h*(right-left)/100
+    display_h=w*(bottom-top)/100
+    scale=320/max(display_w,display_h)
+    im=im.resize((max(1,round(display_w*scale)),max(1,round(display_h*scale))),Image.Resampling.NEAREST)
     buf=BytesIO()
     im.save(buf,"PNG")
     return buf.getvalue()

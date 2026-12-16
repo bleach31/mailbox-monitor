@@ -1,6 +1,7 @@
 """SQLite adapter: one transaction per capture or monitor evaluation."""
 import sqlite3
 from secrets import token_hex
+from threading import RLock
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from .domain import JST, accepts, health_at, slot_key, transition, next_slot, slots, GRACE
@@ -13,6 +14,7 @@ SCHEMA_VERSION = 6
 class Store:
     def __init__(self, path, activated=None, battery_curve=None):
         self.path = path
+        self.notification_gate = RLock()
         self.battery_curve = battery_curve
         if activated is not None and activated.tzinfo is None:
             raise ValueError("activation timezone required")
@@ -145,7 +147,7 @@ class Store:
         known, event = transition(previous, last_known, occupancy, added)
         # A first operational or newly calibrated frame may itself be unusable.
         # Uncalibrated commissioning is intentionally quiet.
-        if active and occupancy=="UNKNOWN" and revision.startswith("reference-v1:") and (
+        if active and occupancy=="UNKNOWN" and revision.startswith(("reference-v1:","red-difference-v1:")) and (
                 prior_active is None or (latest_revision and latest_revision["detector_revision"]!=revision)):
             event="unknown"
         # A server restart or delayed monitor tick must not hide a completed outage.
@@ -158,6 +160,8 @@ class Store:
         db.execute("INSERT INTO capture(slot,received,digest,jpeg,battery,rssi,occupancy,reason,detector_revision) VALUES(?,?,?,?,?,?,?,?,?)",
                    (key, slot_key(now), digest, jpeg, battery, rssi, occupancy, reason, revision))
         db.execute("UPDATE state SET occupancy=?,last_known=? WHERE id=1", (occupancy, known))
+        if revision=="uncalibrated-v1":
+            event=None
         if active and event:
             self.enqueue(db, event, key)
         self.check_battery(db,battery,key)
@@ -175,6 +179,8 @@ class Store:
         health, alert = low_battery_state(previous,percent,battery)
         if health != previous:
             db.execute("UPDATE state SET battery_health=? WHERE id=1",(health,))
+        if health=="NORMAL" and previous=="LOW":
+            db.execute("UPDATE outbox SET cancelled=1 WHERE sent=0 AND event='low_battery'")
         if alert:
             self.enqueue(db,"low_battery",key)
 
@@ -195,7 +201,7 @@ class Store:
             db.execute("UPDATE state SET health=? WHERE id=1", (health,))
 
     def configure_monitor(self, enabled, now):
-        with self.tx() as db:
+        with self.notification_gate, self.tx() as db:
             state = db.execute("SELECT activated FROM state WHERE id=1").fetchone()
             if enabled and state["activated"]:
                 return
@@ -214,7 +220,7 @@ class Store:
     def configure_roi(self, roi):
         roi = parse_roi(roi)
         value = ",".join(map(str,roi))
-        with self.tx() as db:
+        with self.notification_gate, self.tx() as db:
             row = db.execute("SELECT jpeg,roi FROM empty_reference WHERE id=1").fetchone()
             if not row or red_profile(row["jpeg"],roi) is None:
                 raise ValueError("reference or ROI unusable")
@@ -284,7 +290,7 @@ class Store:
         return state, latest, today, rows[:32], len(rows)>32
 
     def set_empty_reference(self, key, now):
-        with self.tx() as db:
+        with self.notification_gate, self.tx() as db:
             row = db.execute("SELECT jpeg FROM capture WHERE slot=? AND slot>=? AND jpeg IS NOT NULL",
                              (key, slot_key(now-timedelta(days=30)))).fetchone()
             if row is None:
@@ -298,7 +304,7 @@ class Store:
     def configure_difference(self, threshold):
         if threshold is not None and not 0.1 <= threshold <= 100:
             raise ValueError("threshold must be between 0.1 and 100")
-        with self.tx() as db:
+        with self.notification_gate, self.tx() as db:
             row = db.execute("SELECT threshold FROM empty_reference WHERE id=1").fetchone()
             if row is None:
                 raise ValueError("reference required")
@@ -309,7 +315,7 @@ class Store:
             self._reset_occupancy(db)
 
     def clear_empty_reference(self):
-        with self.tx() as db:
+        with self.notification_gate, self.tx() as db:
             db.execute("DELETE FROM empty_reference")
             self._reset_occupancy(db)
 
