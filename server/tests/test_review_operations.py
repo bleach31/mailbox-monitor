@@ -148,7 +148,10 @@ def test_latest_preview_after_enable_preserves_history_and_notifications(tmp_pat
     assert s.pending() is None
     assert classify_score(.52,10).occupancy=="EMPTY"
     assert classify_score(5,10).occupancy=="EMPTY"
-    assert classify_score(5.01,10).occupancy=="UNKNOWN"
+    assert classify_score(5.01,10).occupancy=="EMPTY"
+    assert classify_score(10.01,20).occupancy=="EMPTY"
+    assert classify_score(19.99,20).occupancy=="EMPTY"
+    assert classify_score(20,20).occupancy=="OCCUPIED"
     assert classify_score(10,10).occupancy=="OCCUPIED"
     assert classify_score(None,10).occupancy=="UNKNOWN"
 

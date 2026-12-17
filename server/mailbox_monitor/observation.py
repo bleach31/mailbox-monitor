@@ -48,10 +48,8 @@ def classify_score(score, threshold):
     """The same occupancy rule is used for live ingestion and read-only previews."""
     if score is None:
         return Decision(Occupancy.UNKNOWN, "red_difference_unusable")
-    if score <= threshold/2:
-        return Decision(Occupancy.EMPTY, "red_difference_empty")
     if score < threshold:
-        return Decision(Occupancy.UNKNOWN, "red_difference_ambiguous")
+        return Decision(Occupancy.EMPTY, "red_difference_empty")
     return Decision(Occupancy.OCCUPIED, "red_difference_occupied")
 
 def classify_difference(reference, current, previous, threshold, last_known, roi=FULL_ROI):
@@ -66,7 +64,7 @@ def classify_difference(reference, current, previous, threshold, last_known, roi
             a,b,c = base[1],cur[1],old[1]
             new = sum(abs(y-x)>=PIXEL_DELTA and abs(z-x)<PIXEL_DELTA for x,y,z in zip(a,b,c,strict=True))
             removed = sum(abs(z-x)>=PIXEL_DELTA and abs(y-x)<PIXEL_DELTA for x,y,z in zip(a,b,c,strict=True))
-            added = 100*new/len(a)>=threshold and 100*removed/len(a)<=threshold/2
+            added = 100*new/len(a)>=threshold and 100*removed/len(a)<threshold
     return Decision(Occupancy.OCCUPIED, "red_difference_addition" if added else "red_difference_occupied", added)
 
 def difference_image(reference,current,roi=FULL_ROI):
