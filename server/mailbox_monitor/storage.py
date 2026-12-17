@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from .domain import JST, accepts, health_at, slot_key, transition, next_slot, slots, GRACE
 from .battery import low_battery_state, warning_forecast
-from .observation import red_profile, difference_percent, classify_difference, difference_image, parse_roi
+from .observation import red_profile, difference_percent, classify_difference, difference_image, parse_roi, classify_score
 from .detector import UncalibratedDetector, Decision
 
 SCHEMA_VERSION = 7
@@ -297,6 +297,13 @@ class Store:
             base = red_profile(reference["jpeg"],roi)
             scores = {key:difference_percent(base,red_profile(photo,roi)) for key,photo in photos.items()}
             state["observation"] = {"slot":reference["slot"],"registered":reference["registered"],"scores":scores,"threshold":reference["threshold"],"roi":roi,"revision":reference["revision"]}
+            # Re-evaluate the displayed image under current settings, without
+            # modifying historical decisions, last_known or the outbox.
+            if reference["threshold"] is not None and latest and latest["has_image"]:
+                preview = classify_score(scores.get(latest["slot"]), reference["threshold"])
+                state["observation"]["latest_preview"] = {
+                    "occupancy":preview.occupancy, "reason":preview.reason}
+
         due = []
         if state["activated"]:
             activated = datetime.fromisoformat(state["activated"])

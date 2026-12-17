@@ -44,16 +44,21 @@ def difference_percent(reference, current):
     a,b = reference[1],current[1]
     return round(100*sum(abs(x-y)>=PIXEL_DELTA for x,y in zip(a,b,strict=True))/len(a), 2)
 
-def classify_difference(reference, current, previous, threshold, last_known, roi=FULL_ROI):
-    base, cur = red_profile(reference,roi), red_profile(current,roi)
-    score = difference_percent(base, cur)
+def classify_score(score, threshold):
+    """The same occupancy rule is used for live ingestion and read-only previews."""
     if score is None:
         return Decision(Occupancy.UNKNOWN, "red_difference_unusable")
-    # Hysteresis: return to EMPTY below half the entry threshold.
     if score <= threshold/2:
         return Decision(Occupancy.EMPTY, "red_difference_empty")
     if score < threshold:
         return Decision(Occupancy.UNKNOWN, "red_difference_ambiguous")
+    return Decision(Occupancy.OCCUPIED, "red_difference_occupied")
+
+def classify_difference(reference, current, previous, threshold, last_known, roi=FULL_ROI):
+    base, cur = red_profile(reference,roi), red_profile(current,roi)
+    decision = classify_score(difference_percent(base, cur),threshold)
+    if decision.occupancy != Occupancy.OCCUPIED:
+        return decision
     added = False
     if last_known == "OCCUPIED" and previous is not None:
         old = red_profile(previous,roi)

@@ -116,7 +116,7 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
             value = threshold if threshold is not None else 10
             detail += (f'<form method="post" action="/mailbox/reference/notification">{version_field}'
                        f'<label>投函判定の差分率 (%) <input type="number" name="threshold" min="0.1" max="100" step="0.1" value="{esc(value)}" required></label>'
-                       '<p>10%は暫定値。回収は設定値の半分以下。次の定時撮影から適用。</p>'
+                       '<p>10%は暫定値。回収は設定値の半分以下。最新画像は即時再判定し、通知は次の定時撮影から。</p>'
                        '<button name="mode" value="on">差分判定・通知を有効化</button></form>'
                        f'<form method="post" action="/mailbox/reference/notification">{version_field}<button class="secondary" name="mode" value="off">投函判定・通知を停止</button></form>')
         transport = "ntfy設定済み" if notification_configured else "ntfy未設定（スマホ通知なし）"
@@ -128,7 +128,15 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
             or (observation_enabled and latest.get("detector_revision")!=configured_revision)
             or (activated and latest["slot"]<slot_key(activated))):
         reason = "設定変更後の定時撮影を待っています。"
-    history = "".join(f'<li>{esc(local_time(r["slot"]))} — {esc(occupancy.get(r["occupancy"],r["occupancy"]))} '+
+    display_occupancy=state["occupancy"]
+    preview_label=""
+    if observation and observation.get("latest_preview"):
+        preview=observation["latest_preview"]
+        if latest.get("detector_revision")!=configured_revision or state["occupancy"]!=latest["occupancy"]:
+            display_occupancy=preview["occupancy"]
+            reason=REASONS.get(preview["reason"],preview["reason"])
+            preview_label='<p class="label">現在の設定で再判定した結果です。過去の判定記録・通知は変更せず、次回の定時撮影から通常の通知処理を行います。</p>'
+    history = "".join(f'<li>{esc(local_time(r["slot"]))} — 撮影時: {esc(occupancy.get(r["occupancy"],r["occupancy"]))} '+
                       (f'<a href="{img_url(r)}?view=bright">補正表示</a> / <a href="{img_url(r)}">補正前</a>' if r["has_image"] else "")+esc(score_text(r))+
                       (f' / <a href="{img_url(r)}?view=difference">差分画像</a>' if observation and observation["scores"].get(r["slot"]) is not None else "")+
                       reference_form(r)+"</li>" for r in rows)
@@ -149,9 +157,9 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
     extras = operations_panel(state,now,notification_configured)
     monitor_label = "停止中" if activated is None else "有効" if now>=activated else "開始予定"
     return page("Mailbox Monitor", f"""<header><h1>Mailbox Monitor</h1><form action="/mailbox/logout" method="post"><button>ログアウト</button></form></header><nav class="tabs"><a href="#latest">最新</a><a href="#statistics">統計</a><a href="#history">履歴</a><a href="#settings">設定</a><a href="#notifications">通知</a><a href="/mailbox/">更新</a></nav>
-<div class="panel" id="latest"><span class="label">最後の画像による判定</span><span class="value">{esc(occupancy.get(state["occupancy"]))}</span>
+<div class="panel" id="latest"><span class="label">最後の画像による判定</span><span class="value">{esc(occupancy.get(display_occupancy))}</span>{preview_label}
 <p>通信: {esc(health.get(state["health"]))} / 監視: {monitor_label}</p>
-<p>最終正常判定: {esc(occupancy.get(state["last_known"]))} / 判定理由: {esc(reason)}</p>
+<p>定時撮影時の最終正常判定: {esc(occupancy.get(state["last_known"]))} / 判定理由: {esc(reason)}</p>
 {image}<div class="grid">{values}</div></div>
 {battery_warning}<h2>本日の撮影状況 (JST)</h2><div class="slots">{"".join(tiles)}</div>
 {extras[0]}<h2 id="history">撮影履歴 (30日)</h2><ul class="history">{history}</ul><nav>{prev}<span>{number}</span>{nxt}</nav>

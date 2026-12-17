@@ -124,3 +124,48 @@ def test_roi_revision_survives_restart(tmp_path):
     restored=Store(tmp_path/"db").dashboard(at(),1)[0]["observation"]
     assert restored==config
     assert restored["revision"]!=rev
+
+def test_latest_preview_after_enable_preserves_history_and_notifications(tmp_path):
+    from mailbox_monitor.observation import classify_score
+    s=Store(tmp_path/"db",at())
+    d=UncalibratedDetector()
+    s.classify_and_ingest(at(),lambda:at(),"empty",photo(),4000,-89,d)
+    s.set_empty_reference(slot_key(at()),at())
+    s.configure_difference(10)
+    before=s.snapshot()
+    state,latest,today,rows,more=s.dashboard(at(),1)
+    assert state["observation"]["latest_preview"]["occupancy"]=="EMPTY"
+    html=render_dashboard(state,latest,today,rows,more,at(),1,observation_enabled=True)
+    assert '<span class="value">郵便物なし</span>' in html
+    assert "現在の設定で再判定した結果" in html
+    assert "撮影時: 判定不能" in html
+    assert s.snapshot()==before
+    assert s.pending() is None
+    # Once a new image is ingested, its operational result is authoritative.
+    s.classify_and_ingest(at(10),lambda:at(10),"empty2",photo(),4000,-89,d)
+    assert s.snapshot()[0]["occupancy"]=="EMPTY"
+    assert "現在の設定で再判定した結果" not in render_dashboard(*s.dashboard(at(10),1),at(10),1,observation_enabled=True)
+    assert s.pending() is None
+    assert classify_score(.52,10).occupancy=="EMPTY"
+    assert classify_score(5,10).occupancy=="EMPTY"
+    assert classify_score(5.01,10).occupancy=="UNKNOWN"
+    assert classify_score(10,10).occupancy=="OCCUPIED"
+    assert classify_score(None,10).occupancy=="UNKNOWN"
+
+def test_preview_never_suppresses_first_operational_arrival(tmp_path):
+    s=Store(tmp_path/"db",at())
+    d=UncalibratedDetector()
+    s.classify_and_ingest(at(),lambda:at(),"empty",photo(),4000,-89,d)
+    s.set_empty_reference(slot_key(at()),at())
+    im=Image.open(BytesIO(photo())).convert("RGB")
+    im.paste((210,5,2),(32,24,64,48))
+    buf=BytesIO()
+    im.save(buf,"JPEG")
+    occupied=buf.getvalue()
+    s.classify_and_ingest(at(10),lambda:at(10),"mail",occupied,4000,-89,d)
+    s.configure_difference(10)
+    assert s.dashboard(at(10),1)[0]["observation"]["latest_preview"]["occupancy"]=="OCCUPIED"
+    assert s.pending() is None
+    assert s.snapshot()[0]["occupancy"]=="UNKNOWN"
+    s.classify_and_ingest(at(12),lambda:at(12),"mail2",occupied,4000,-89,d)
+    assert s.pending()["event"]=="arrival"
