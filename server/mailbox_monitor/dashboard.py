@@ -116,7 +116,7 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
             value = threshold if threshold is not None else 10
             detail += (f'<form method="post" action="/mailbox/reference/notification">{version_field}'
                        f'<label>投函判定の差分率 (%) <input type="number" name="threshold" min="0.1" max="100" step="0.1" value="{esc(value)}" required></label>'
-                       '<p>10%は暫定値。回収は設定値の半分以下。最新画像は即時再判定し、通知は次の定時撮影から。</p>'
+                       '<p>設定値未満は郵便物なし、設定値以上は郵便物あり。最新画像は即時再判定し、通知は次の定時撮影から。</p>'
                        '<button name="mode" value="on">差分判定・通知を有効化</button></form>'
                        f'<form method="post" action="/mailbox/reference/notification">{version_field}<button class="secondary" name="mode" value="off">投函判定・通知を停止</button></form>')
         transport = "ntfy設定済み" if notification_configured else "ntfy未設定（スマホ通知なし）"
