@@ -2,6 +2,7 @@
 from datetime import datetime
 from html import escape
 from urllib.parse import quote
+from .observation import DEFAULT_COMPONENT_THRESHOLD
 from .domain import JST, GRACE, slots, slot_key, next_slot
 
 CSS = """
@@ -25,6 +26,9 @@ REASONS = {
     "red_difference_occupied": "基準画像との差分が設定閾値以上。",
     "red_difference_addition": "追加投函の可能性があります。",
     "red_difference_ambiguous": "差分が中間領域のため判定保留。",
+    "component_difference_empty": "まとまった変化領域が設定閾値未満。",
+    "component_difference_occupied": "最大連結領域の面積率が設定閾値以上。",
+    "component_difference_addition": "まとまった新規変化領域を検出。",
     "red_difference_unusable": "画像が暗い、低コントラスト、またはサイズ不一致。",
 }
 
@@ -89,12 +93,15 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
     def score_text(row):
         if not observation or not row or not row["has_image"]:
             return ""
-        score = observation["scores"].get(row["slot"])
-        return " · 現在の基準との差分率 " + (f"{score:.2f}%" if score is not None else "計測不能")
+        metrics = observation["metrics"].get(row["slot"])
+        if metrics is None:
+            return " · 現在の基準との差分率：計測不能"
+        return (f" · 現在の基準との差分：最大連結領域 {metrics.largest:.2f}%"
+                f" / 差分率 {metrics.raw:.2f}%（ノイズ除去後 {metrics.cleaned:.2f}%）")
     if observation_enabled:
         image += f'<p>{esc(score_text(latest))}</p>' + reference_form(latest)
         if observation and latest and observation["scores"].get(latest["slot"]) is not None:
-            image += f'<details><summary>差分画像を表示</summary><img loading="lazy" class="image" alt="差分画像" src="{img_url(latest)}?view=difference"><p class="label">赤色：判定対象領域内の変化画素</p></details>'
+            image += f'<details><summary>差分画像を表示</summary><img loading="lazy" class="image" alt="差分画像" src="{img_url(latest)}?view=difference"><p class="label">赤色：判定に使う最大連結領域 / 黄土色：その他の差分画素</p></details>'
     reference_panel = ""
     if observation_enabled:
         detail = '<p>未登録。空の写真を選択してください。</p>'
@@ -113,10 +120,10 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
                        f'<form method="post" action="/mailbox/reference/roi">{version_field}<div class="grid">{coords}</div><button>判定範囲を保存</button></form></details>')
             threshold = observation["threshold"]
             mode = "差分判定有効（試験運用）" if threshold is not None else mode
-            value = threshold if threshold is not None else 10
+            value = threshold if threshold is not None else DEFAULT_COMPONENT_THRESHOLD
             detail += (f'<form method="post" action="/mailbox/reference/notification">{version_field}'
-                       f'<label>投函判定の差分率 (%) <input type="number" name="threshold" min="0.1" max="100" step="0.1" value="{esc(value)}" required></label>'
-                       '<p>設定値未満は郵便物なし、設定値以上は郵便物あり。最新画像は即時再判定し、通知は次の定時撮影から。</p>'
+                       f'<label>投函判定の最大連結領域の面積率 (%) <input type="number" name="threshold" min="0.1" max="100" step="0.1" value="{esc(value)}" required></label>'
+                       '<p>ノイズ除去後の最大連結領域が設定値未満は郵便物なし、設定値以上は郵便物あり。差分率全体は参考値。4%は試験運用の初期値です。最新画像は即時再判定し、通知は次の定時撮影から。</p>'
                        '<button name="mode" value="on">差分判定・通知を有効化</button></form>'
                        f'<form method="post" action="/mailbox/reference/notification">{version_field}<button class="secondary" name="mode" value="off">投函判定・通知を停止</button></form>')
         transport = "ntfy設定済み" if notification_configured else "ntfy未設定（スマホ通知なし）"
