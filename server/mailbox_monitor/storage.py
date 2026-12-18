@@ -6,16 +6,16 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from .domain import JST, accepts, health_at, slot_key, transition, next_slot, slots, GRACE
 from .battery import low_battery_state, warning_forecast
-from .observation import red_profile, difference_percent, classify_difference, difference_image, parse_roi, classify_score
+from .observation import red_profile, difference_metrics, classify_difference, difference_image, parse_roi, classify_score, DEFAULT_COMPONENT_THRESHOLD
 from .detector import UncalibratedDetector, Decision
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 class StaleReference(ValueError):
     pass
 
 def new_reference_revision():
-    return "red-difference-v1:"+token_hex(16)
+    return "red-difference-v2:"+token_hex(16)
 
 class Store:
     def __init__(self, path, activated=None, battery_curve=None):
@@ -80,6 +80,18 @@ class Store:
             if activated is not None:
                 db.execute("UPDATE state SET activated=?,health='UNKNOWN' WHERE id=1 AND activated='' AND monitor_override=0",
                            (slot_key(activated),))
+            # The old raw-pixel threshold is not comparable to the new
+            # connected-component threshold. Preserve reference/ROI/enablement,
+            # reset only the active experimental detector's comparison epoch,
+            # and never recalculate historical records or sent notifications.
+            if version < 8:
+                old_reference = db.execute("SELECT threshold FROM empty_reference WHERE id=1").fetchone()
+                if old_reference:
+                    enabled = old_reference["threshold"] is not None
+                    db.execute("UPDATE empty_reference SET threshold=?,revision=? WHERE id=1",
+                               (DEFAULT_COMPONENT_THRESHOLD if enabled else None,new_reference_revision()))
+                    if enabled:
+                        self._reset_occupancy(db)
             db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     @contextmanager
@@ -154,7 +166,7 @@ class Store:
         known, event = transition(previous, last_known, occupancy, added)
         # A first operational or newly calibrated frame may itself be unusable.
         # Uncalibrated commissioning is intentionally quiet.
-        if active and occupancy=="UNKNOWN" and revision.startswith(("reference-v1:","red-difference-v1:")) and (
+        if active and occupancy=="UNKNOWN" and revision.startswith(("reference-v1:","red-difference-v2:")) and (
                 prior_active is None or (latest_revision and latest_revision["detector_revision"]!=revision)):
             event="unknown"
         # A server restart or delayed monitor tick must not hide a completed outage.
@@ -295,8 +307,9 @@ class Store:
         if reference:
             roi = parse_roi(reference["roi"])
             base = red_profile(reference["jpeg"],roi)
-            scores = {key:difference_percent(base,red_profile(photo,roi)) for key,photo in photos.items()}
-            state["observation"] = {"slot":reference["slot"],"registered":reference["registered"],"scores":scores,"threshold":reference["threshold"],"roi":roi,"revision":reference["revision"]}
+            metrics = {key:difference_metrics(base,red_profile(photo,roi)) for key,photo in photos.items()}
+            scores = {key:value.largest if value else None for key,value in metrics.items()}
+            state["observation"] = {"slot":reference["slot"],"registered":reference["registered"],"scores":scores,"metrics":metrics,"threshold":reference["threshold"],"roi":roi,"revision":reference["revision"]}
             # Re-evaluate the displayed image under current settings, without
             # modifying historical decisions, last_known or the outbox.
             if reference["threshold"] is not None and latest and latest["has_image"]:
