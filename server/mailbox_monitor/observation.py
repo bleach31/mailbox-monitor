@@ -24,7 +24,7 @@ def parse_roi(roi):
     return tuple(roi)
 
 def red_profile(jpeg, roi=FULL_ROI):
-    with Image.open(BytesIO(jpeg)) as im:
+    with Image.open(BytesIO(jpeg), formats=["JPEG"]) as im:
         size = im.size
         # Map corrected display coordinates back to sensor coordinates.
         red = im.convert("RGB").getchannel("R")
