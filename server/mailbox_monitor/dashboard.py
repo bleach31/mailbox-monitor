@@ -79,7 +79,7 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
         image = "<p>閲覧可能な画像なし（写真の保存期間は30日です）</p>"
     else:
         url = img_url(latest)
-        image = f'<img class="image" alt="最新撮影画像（赤色照明補正・向き補正）" src="{url}?view=bright"><p class="label">赤色照明・向き補正 · <a href="{url}">補正前の画像（元の向き）</a></p>'
+        image = f'<img class="image" alt="最新撮影画像（カラー輝度補正・向き補正）" src="{url}?view=bright"><p class="label">カラー・向き補正 · <a href="{url}">補正前の画像（元の向き）</a></p>'
     observation = state.get("observation") if observation_enabled else None
     revision=esc(observation["revision"] if observation else "none")
     version_field=f'<input type="hidden" name="revision" value="{revision}">'
@@ -159,7 +159,7 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
     manual_panel = ""
     if manual:
         manual_values = "".join((stat("受信時刻 (JST)",local_time(manual["received"])),stat("電池電圧 (mV)",manual["battery"]),stat("Wi-Fi RSSI (dBm)",manual["rssi"])))
-        manual_panel = f'<h2>手動撮影（テスト）</h2><div class="panel"><p>定時撮影・郵便物判定・未着監視には反映しません。低電圧の充電警告のみ通知します。</p><img class="image" alt="手動撮影画像（赤色照明補正・向き補正）" src="/mailbox/images/manual?view=bright"><p class="label">赤色照明・向き補正 · <a href="/mailbox/images/manual">補正前の画像（元の向き）</a></p><div class="grid">{manual_values}</div></div>'
+        manual_panel = f'<h2>手動撮影（テスト）</h2><div class="panel"><p>定時撮影・郵便物判定・未着監視には反映しません。低電圧の充電警告のみ通知します。</p><img class="image" alt="手動撮影画像（カラー輝度補正・向き補正）" src="/mailbox/images/manual?view=bright"><p class="label">カラー・向き補正 · <a href="/mailbox/images/manual">補正前の画像（元の向き）</a></p><div class="grid">{manual_values}</div></div>'
     battery_warning = '<p class="panel">電池電圧低下：充電してください。</p>' if state.get("battery_health")=="LOW" else ""
     extras = operations_panel(state,now,notification_configured)
     monitor_label = "停止中" if activated is None else "有効" if now>=activated else "開始予定"
