@@ -38,7 +38,7 @@ class Calibration:
             raise ValueError("invalid calibration thresholds")
 
 def profile(jpeg, config):
-    with Image.open(BytesIO(jpeg)) as image:
+    with Image.open(BytesIO(jpeg), formats=["JPEG"]) as image:
         size = image.size
         gray = ImageOps.grayscale(image).resize((160,120),Image.Resampling.BOX)
         values = list(gray.get_flattened_data())

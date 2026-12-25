@@ -75,3 +75,22 @@ def test_scheduled_bright_view_is_display_only(tmp_path):
         assert "カラー・向き補正" in client.get("/mailbox/").text
     assert store.image(slot_key(now),now)==original
     assert store.snapshot()==before
+
+def test_non_jpeg_rejected_by_all_image_paths():
+    from PIL import UnidentifiedImageError
+    from mailbox_monitor.detector import Calibration, profile
+    from mailbox_monitor.observation import red_profile
+
+    config = Calibration(.01,.04,.02,5,5,15)
+    for fmt,mode in (("PNG","RGB"),("TIFF","I")):
+        buf = BytesIO()
+        Image.new(mode,(32,32)).save(buf,fmt)
+        data = buf.getvalue()
+        for decoder in (validate_jpeg, brighten_jpeg, red_profile,
+                        lambda jpeg: profile(jpeg,config)):
+            try:
+                decoder(data)
+            except (ValueError, UnidentifiedImageError):
+                pass
+            else:
+                raise AssertionError(f"{fmt} unexpectedly accepted by {decoder}")

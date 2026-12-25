@@ -35,7 +35,7 @@ def brighten_jpeg(data):
     TRANSVERSE is counterclockwise 90 degrees then horizontal mirroring.
     Stored JPEGs and the detector's coordinates remain unchanged.
     """
-    with Image.open(BytesIO(data)) as im:
+    with Image.open(BytesIO(data), formats=["JPEG"]) as im:
         corrected = im.convert("RGB").point(WHITE_LED_LUT * 3)
         oriented = corrected.transpose(Image.Transpose.TRANSVERSE)
         out = BytesIO()
