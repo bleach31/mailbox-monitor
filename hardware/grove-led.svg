@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="390" viewBox="0 0 820 390" role="img" aria-labelledby="title desc">
-<title id="title">Timer Camera F Grove LED circuit</title><desc id="desc">GPIO13 through a 270 ohm resistor to red LED anode, cathode to ground. GPIO4 and power not connected.</desc>
+<title id="title">Historical red LED test circuit (not validated for current white LED)</title><desc id="desc">GPIO13 through a 270 ohm resistor to red LED anode, cathode to ground. GPIO4 and power not connected.</desc>
 <rect width="820" height="390" rx="12" fill="#fff"/>
 <g font-family="sans-serif" fill="#17212b">
-<text x="28" y="35" font-size="22" font-weight="bold">Timer Camera F — Grove LED</text>
+<text x="28" y="35" font-size="22" font-weight="bold">Legacy red LED test circuit (270 ohm)</text>
 <rect x="28" y="65" width="240" height="258" rx="8" fill="#f2f5f8" stroke="#87939e" stroke-width="1.5"/>
 <text x="48" y="94" font-size="16" font-weight="bold">J1 · HY2.0-4P</text>
 <g font-size="16"><text x="48" y="135">GPIO13 / SCL</text><text x="48" y="185">GPIO4 / SDA</text><text x="48" y="235">Power</text><text x="48" y="285">GND</text></g>
