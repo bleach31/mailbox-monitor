@@ -4,7 +4,7 @@
 
 ![Timer Camera F・赤色LED・3Dプリントケース Rev.N](docs/images/timercam-rev-n.webp)
 
-*Rev.N組立写真（手を除去する画像編集を実施）*
+*Rev.N組立写真*
 
 ## Web UI イメージ
 
