@@ -132,7 +132,7 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
                        '<button name="mode" value="on">差分判定・通知を有効化</button></form>'
                        f'<form method="post" action="/mailbox/reference/notification">{version_field}<button class="secondary" name="mode" value="off">投函判定・通知を停止</button></form>')
         transport = "ntfy設定済み" if notification_configured else "ntfy未設定（スマホ通知なし）"
-        reference_panel = f'<h2 id="reference">空の基準画像</h2><div class="panel"><p>{mode} / {transport}</p>' + detail + '</div>'
+        reference_panel = f'<h3 id="reference">空の基準画像</h3><div class="panel"><p>{mode} / {transport}</p>' + detail + '</div>'
     reason = REASONS.get(latest["reason"], latest["reason"]) if latest else None
     configured_revision = observation["revision"] if observation and observation["threshold"] is not None else "uncalibrated-v1"
     if latest and state["occupancy"]=="UNKNOWN" and state["last_known"]=="UNKNOWN" and (
@@ -175,7 +175,7 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
 {image}<div class="grid">{values}</div></div>
 {battery_warning}<h2>本日の撮影状況 (JST)</h2><div class="slots">{"".join(tiles)}</div>
 {extras[0]}<h2 id="history">撮影履歴 (30日)</h2><ul class="history">{history}</ul><nav>{prev}<span>{number}</span>{nxt}</nav>
-{extras[1]}{reference_panel}{manual_panel}{extras[2]}""")
+<section id="settings"><h2>設定</h2>{extras[1]}{reference_panel}{extras[2]}</section>{manual_panel}""")
 
 def trend_chart(series, key, unit, now):
     from datetime import timedelta
@@ -274,7 +274,7 @@ def operations_panel(state,now,notification_configured):
     action="stop" if active else "start"
     button="監視を停止" if active else "監視を開始"
     style="danger" if active else ""
-    settings=(f'<h2 id="settings">運用設定</h2><div class="panel"><span class="badge">{esc(status)}</span>'
+    settings=(f'<h3>監視のオン・オフ</h3><div class="panel"><span class="badge">{esc(status)}</span>'
               '<p class="label">停止中も写真の受信・保存と電池警告は継続。再開は次の定時撮影から。</p>'
               f'<form method="post" action="/mailbox/monitor/{action}"><button class="{style}">{button}</button></form></div>')
     names={"arrival":"投函","addition":"追加投函","unknown":"判定不能","offline":"通信途絶","recovered":"通信復帰","low_battery":"電池低下","test":"試験通知"}
