@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="390" viewBox="0 0 820 390" role="img" aria-labelledby="title desc">
-<title id="title">Timer Camera F Grove LED circuit</title><desc id="desc">GPIO13 through a 270 ohm resistor to red LED anode, cathode to ground. GPIO4 and power not connected.</desc>
+<title id="title">White LED circuit with provisional resistor value</title><desc id="desc">GPIO13 through a provisional 20 ohm resistor to white LED anode, cathode to ground. Actual resistor value not measured. GPIO4 and power not connected.</desc>
 <rect width="820" height="390" rx="12" fill="#fff"/>
 <g font-family="sans-serif" fill="#17212b">
-<text x="28" y="35" font-size="22" font-weight="bold">Timer Camera F — Grove LED</text>
+<text x="28" y="35" font-size="22" font-weight="bold">White LED circuit (R1 provisional)</text>
 <rect x="28" y="65" width="240" height="258" rx="8" fill="#f2f5f8" stroke="#87939e" stroke-width="1.5"/>
 <text x="48" y="94" font-size="16" font-weight="bold">J1 · HY2.0-4P</text>
 <g font-size="16"><text x="48" y="135">GPIO13 / SCL</text><text x="48" y="185">GPIO4 / SDA</text><text x="48" y="235">Power</text><text x="48" y="285">GND</text></g>
@@ -12,12 +12,12 @@
 <g fill="#fff" stroke="#56616c" stroke-width="1.5"><circle cx="268" cy="130" r="4"/><circle cx="268" cy="180" r="4"/><circle cx="268" cy="230" r="4"/><circle cx="268" cy="280" r="4"/><circle cx="345" cy="180" r="4"/><circle cx="345" cy="230" r="4"/></g>
 <g font-size="13"><text x="282" y="119">yellow*</text><text x="282" y="169">white*</text><text x="282" y="219">red*</text><text x="282" y="269">black*</text><text x="359" y="185">NC</text><text x="359" y="235">NC</text></g>
 <rect x="386" y="119" width="90" height="22" fill="#fff" stroke="#202a33" stroke-width="2"/>
-<text x="431" y="106" font-size="16" text-anchor="middle">R1 270 Ω</text>
+<text x="431" y="106" font-size="16" text-anchor="middle">R1 20 Ω*</text>
 <path d="M476 130 H548 M588 130 H615" stroke="#202a33" stroke-width="2.5" fill="none"/>
-<path d="M548 111 L588 130 L548 149 Z" fill="#e74545" stroke="#202a33" stroke-width="2"/>
+<path d="M548 111 L588 130 L548 149 Z" fill="#f7f7f7" stroke="#202a33" stroke-width="2"/>
 <path d="M588 109 V151" stroke="#202a33" stroke-width="2.5"/>
-<path d="M552 103 L568 84 M562 85 L568 84 L568 90 M575 103 L591 84 M585 85 L591 84 L591 90" stroke="#d33" stroke-width="2" fill="none"/>
-<g text-anchor="middle"><text x="568" y="173" font-size="16">D1 · Red LED</text><text x="535" y="198" font-size="13">Anode (+)</text><text x="614" y="198" font-size="13">Cathode (−)</text></g>
-<text x="28" y="350" font-size="14">* Wire colors depend on cable. Verify signal assignment before connecting.</text>
+<path d="M552 103 L568 84 M562 85 L568 84 L568 90 M575 103 L591 84 M585 85 L591 84 L591 90" stroke="#9ca3af" stroke-width="2" fill="none"/>
+<g text-anchor="middle"><text x="568" y="173" font-size="16">D1 · White LED</text><text x="535" y="198" font-size="13">Anode (+)</text><text x="614" y="198" font-size="13">Cathode (−)</text></g>
+<text x="28" y="350" font-size="14">* 20 ohm is provisional. Verify resistor and GPIO current. Check wire signals.</text>
 <text x="28" y="372" font-size="14">Active HIGH (3.3 V nominal). Power and GPIO4: not connected.</text>
 </g></svg>
