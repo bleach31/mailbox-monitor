@@ -229,7 +229,7 @@ def occupancy_charts(data, now):
               '<span>斜線：判定不能 / 空白：未撮影</span></div>')
     timeline = ('<h3>郵便物の有無（直近7日）</h3>'
                 '<div role="group" aria-label="直近7日間の撮影時刻別郵便物状態">'
-                + header + ''.join(cells) + '</div></div>' + legend)
+                + header + ''.join(cells) + '</div>' + legend)
     counts = {h: 0 for h in hours}
     previous = None
     for row in data.get("occupancy_30d", []):
