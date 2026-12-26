@@ -6,6 +6,12 @@
 
 *Rev.N組立写真（手を除去する画像編集を実施）*
 
+## Web UI イメージ
+
+![Mailbox Monitor Web UI（構成イメージ）](docs/images/webui-preview.svg)
+
+*開発中の画面構成イメージ（サンプルデータ）。実際の稼働画面を撮影したスクリーンショットではありません。*
+
 **[導入ガイド](docs/getting-started.md)** ｜ [日常操作](docs/user-guide.md)
 
 ## システム構成
