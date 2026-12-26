@@ -283,7 +283,7 @@ def operations_panel(state,now,notification_configured):
         status="送信済（ntfy受付）" if row["sent"] else "取消" if row["cancelled"] else f'再試行待ち（{row["attempts"]}回失敗）' if row["attempts"] else "送信待ち"
         items+=f'<li><strong>{esc(names.get(row["event"],row["event"]))}</strong> · {esc(status)}<span class="label">{esc(local_time(row["slot"]))}</span></li>'
     test='<form method="post" action="/mailbox/notifications/test"><button>スマホに試験通知を送る</button></form>' if notification_configured else '<p class="notice">ntfy未設定。サーバーの通知設定が必要です。</p>'
-    notices=('<h2 id="notifications">通知</h2><div class="panel">'+test+
+    notices=('<h3 id="notifications">通知設定・通知履歴</h3><div class="panel">'+test+
              '<p class="label">最新20件。試験通知の有効期限は10分。送信済はサーバー受付までを示し、スマホ到達は試験通知で確認してください。</p><ul>'+
              (items or '<li>通知履歴なし</li>')+'</ul></div>')
     return stats,settings,notices
