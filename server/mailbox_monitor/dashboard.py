@@ -168,7 +168,7 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
     battery_warning = '<p class="panel">電池電圧低下：充電してください。</p>' if state.get("battery_health")=="LOW" else ""
     extras = operations_panel(state,now,notification_configured)
     monitor_label = "停止中" if activated is None else "有効" if now>=activated else "開始予定"
-    return page("Mailbox Monitor", f"""<header><h1>Mailbox Monitor</h1><form action="/mailbox/logout" method="post"><button>ログアウト</button></form></header><nav class="tabs"><a href="#latest">最新</a><a href="#statistics">統計</a><a href="#history">履歴</a><a href="#settings">設定</a><a href="#notifications">通知</a></nav>
+    return page("Mailbox Monitor", f"""<header><h1>Mailbox Monitor</h1><form action="/mailbox/logout" method="post"><button>ログアウト</button></form></header><nav class="tabs"><a href="#latest">最新</a><a href="#statistics">統計</a><a href="#history">履歴</a><a href="#settings">設定</a></nav>
 <div class="panel" id="latest"><span class="label">最後の画像による判定</span><span class="value">{esc(occupancy.get(display_occupancy))}</span>{preview_label}
 <p>通信: {esc(health.get(state["health"]))} / 監視: {monitor_label}</p>
 <p>定時撮影時の最終正常判定: {esc(occupancy.get(state["last_known"]))} / 判定理由: {esc(reason)}</p>
