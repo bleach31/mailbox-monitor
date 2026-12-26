@@ -20,7 +20,7 @@
 flowchart TB
     subgraph BOX["郵便受け内：電池駆動"]
         RTC["RTC・定時起動"] --> CAM["M5Stack Timer Camera F"]
-        CAM -->|"GPIO13"| LED["外付け白色LED（抵抗値は要確認）"]
+        CAM -->|"GPIO13"| LED["外付け白色LED（20Ω仮値）"]
         CAM --> SLEEP["撮影後に休止"]
     end
     CAM -->|"Wi-Fi / HTTPS：JPEG・電圧・RSSI"| PROXY
@@ -38,7 +38,7 @@ flowchart TB
 ```
 
 - 撮影時刻（JST）：8・10・12・14・16・18・20・21時。
-- 撮影時のみGPIO13で外付けLEDを点灯し、画像取得後は消灯して休止。照明は白色LEDへ変更。LEDの電気仕様と抵抗値は実機に合わせて確認する。
+- 撮影時のみGPIO13で外付けLEDを点灯し、画像取得後は消灯して休止。照明は白色LEDへ変更。抵抗値20Ωは暫定記載であり実測未確認。
 - 写真は30日間保存。WebUIで電池電圧、Wi-Fi RSSI、撮影履歴を確認。
 - 通知と自動認識は任意。自動認識には実環境での校正が必要。
 
