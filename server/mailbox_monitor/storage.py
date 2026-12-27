@@ -303,6 +303,12 @@ class Store:
                     photos[key] = photo["jpeg"]
             since = now-timedelta(days=7)
             series = [dict(r) for r in db.execute("SELECT slot,battery,rssi FROM capture WHERE slot>=? AND slot<=? ORDER BY slot",(slot_key(since),slot_key(now)))]
+            occupancy_series = [dict(r) for r in db.execute(
+                "SELECT slot,occupancy,detector_revision FROM capture WHERE slot>=? AND slot<=? ORDER BY slot",
+                (slot_key(start-timedelta(days=6)),slot_key(now)))]
+            occupancy_30d = [dict(r) for r in db.execute(
+                "SELECT slot,occupancy,detector_revision FROM capture WHERE slot>=? AND slot<=? ORDER BY slot",
+                (slot_key(now-timedelta(days=30)),slot_key(now)))]
             notices = [dict(r) for r in db.execute("SELECT event,slot,sent,attempts,cancelled,next_attempt FROM outbox ORDER BY id DESC LIMIT 20")]
         if reference:
             roi = parse_roi(reference["roi"])
@@ -324,7 +330,7 @@ class Store:
                 due.extend(slot_key(s) for s in slots(start.date()-timedelta(days=offset))
                            if s>=max(since,activated) and s+GRACE<=now)
         received = {r["slot"] for r in series}
-        state["statistics"] = {"series":series,"expected":len(due),"received":sum(k in received for k in due),"notices":notices,"warning_days":warning_forecast(series,now)}
+        state["statistics"] = {"series":series,"expected":len(due),"received":sum(k in received for k in due),"notices":notices,"warning_days":warning_forecast(series,now),"occupancy_series":occupancy_series,"occupancy_30d":occupancy_30d}
         return state, latest, today, rows[:32], len(rows)>32
 
     def set_empty_reference(self, key, now, expected=None):

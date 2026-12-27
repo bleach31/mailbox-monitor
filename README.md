@@ -2,9 +2,15 @@
 
 郵便受けの写真をスマホで確認する、バッテリー駆動の見守りシステム。
 
-![Timer Camera F・赤色LED・3Dプリントケース Rev.N](docs/images/timercam-rev-n.webp)
+![Timer Camera F・3Dプリントケース Rev.N](docs/images/timercam-rev-n.webp)
 
-*Rev.N組立写真（手を除去する画像編集を実施）*
+*Rev.N組立写真*
+
+## Web UI イメージ
+
+![Mailbox Monitor Web UI（構成イメージ）](docs/images/webui-preview.svg)
+
+*開発中の画面構成イメージ（サンプルデータ）。実際の稼働画面を撮影したスクリーンショットではありません。*
 
 **[導入ガイド](docs/getting-started.md)** ｜ [日常操作](docs/user-guide.md)
 
@@ -14,7 +20,7 @@
 flowchart TB
     subgraph BOX["郵便受け内：電池駆動"]
         RTC["RTC・定時起動"] --> CAM["M5Stack Timer Camera F"]
-        CAM -->|"GPIO13"| LED["赤色LED・270Ω"]
+        CAM -->|"GPIO13"| LED["外付け白色LED（20Ω仮値）"]
         CAM --> SLEEP["撮影後に休止"]
     end
     CAM -->|"Wi-Fi / HTTPS：JPEG・電圧・RSSI"| PROXY
@@ -32,7 +38,7 @@ flowchart TB
 ```
 
 - 撮影時刻（JST）：8・10・12・14・16・18・20・21時。
-- 撮影時のみ外付けLEDを点灯し、撮影・送信後は休止。
+- 撮影時のみGPIO13で外付けLEDを点灯し、画像取得後は消灯して休止。白色LEDを使用する。抵抗値20Ωは暫定記載であり実測未確認。
 - 写真は30日間保存。WebUIで電池電圧、Wi-Fi RSSI、撮影履歴を確認。
 - 通知と自動認識は任意。自動認識には実環境での校正が必要。
 
