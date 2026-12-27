@@ -229,7 +229,7 @@ def occupancy_charts(data, now):
               '<span>斜線：判定不能 / 空白：未撮影</span></div>')
     timeline = ('<h3>郵便物の有無（直近7日）</h3>'
                 '<div role="group" aria-label="直近7日間の撮影時刻別郵便物状態">'
-                + header + ''.join(cells) + '</div>' + legend)
+                + header + ''.join(cells) + '</div></div>' + legend)
     counts = {h: 0 for h in hours}
     previous = None
     for row in data.get("occupancy_30d", []):
@@ -264,7 +264,7 @@ def operations_panel(state,now,notification_configured):
     rate=f"{ok/n*100:.1f}% ({ok}/{n})" if n else "集計対象なし"
     days=data.get("warning_days")
     forecast=("3.6Vまでの参考予測：約 "+str(days)+" 日（直近の電圧低下傾向を外挿）") if days is not None else "3.6Vまでの参考予測：安定した実測データ不足"
-    stats=(f'<h2 id="statistics">7日間の統計</h2><div class="panel"><span class="label">定時撮影成功率（現在の監視期間・期限経過枠）</span><span class="value">{rate}</span>'
+    stats=(f'<h2 id="statistics">7日間の統計</h2><div class="panel"><span class="label">定時撮影成功率（現在の監視期間・期限経過枠）</span><span class="value">{rate}</span>'+
            occupancy_charts(data,now)+
            '<h3>電池電圧</h3>'+trend_chart(data["series"],"battery","mV",now)+
            '<h3>Wi-Fi RSSI</h3>'+trend_chart(data["series"],"rssi","dBm",now)+
