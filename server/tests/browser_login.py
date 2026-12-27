@@ -89,6 +89,10 @@ def main():
                     no_horizontal_overflow()
 
                 login()
+                expect(page.locator(".occupancy-grid .occupancy-cell")).to_have_count(56)
+                expect(page.locator(".delivery-bars .delivery-bar")).to_have_count(8)
+                expect(page.get_by_role("heading",name="電池電圧")).to_be_visible()
+                assert page.locator(".occupancy-grid .delivery-bars").count() == 0
                 page.get_by_role("button",name="監視を開始").click()
                 expect(page.get_by_role("button",name="監視を停止")).to_be_visible()
                 page.get_by_role("button",name="監視を停止").click()
@@ -121,7 +125,7 @@ def main():
                 page.wait_for_function("document.querySelector(\'#latest img[alt=\"差分画像\"]\').complete && document.querySelector(\'#latest img[alt=\"差分画像\"]\').naturalWidth>0")
                 no_horizontal_overflow()
                 page.get_by_role("button",name="投函判定・通知を停止").click()
-                expect(page.get_by_text("差分率観測のみ",exact=False)).to_be_visible()
+                expect(page.get_by_text("差分判定・投函通知は停止中（差分値の観測のみ）",exact=False)).to_be_visible()
                 page.get_by_label("基準画像を解除する").check()
                 page.get_by_role("button",name="解除",exact=True).click()
                 expect(page.get_by_text("未登録。空の写真を選択してください。")).to_be_visible()
