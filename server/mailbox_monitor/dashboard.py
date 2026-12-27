@@ -119,8 +119,13 @@ def render_dashboard(state, latest, today, rows, more, now, number, battery_perc
                        '<p class="label">補正表示の左上が0%、右下が100%。変更すると投函通知を停止します。</p>'
                        f'<form method="post" action="/mailbox/reference/roi">{version_field}<div class="grid">{coords}</div><button>判定範囲を保存</button></form></details>')
             threshold = observation["threshold"]
-            mode = "差分判定有効（試験運用）" if threshold is not None else mode
+            mode = "差分判定有効（試験運用）" if threshold is not None else "差分判定・投函通知は停止中（差分値の観測のみ）"
             value = threshold if threshold is not None else DEFAULT_COMPONENT_THRESHOLD
+            if threshold is None:
+                detail += ('<p class="notice" role="status"><strong>現在、自動判定は無効です。</strong>'
+                           '差分が小さくても「郵便物なし」にはならず、「判定不能」と記録されます。'
+                           '下の4.0%は初期入力値であり、まだ適用されていません。'
+                           '「差分判定・通知を有効化」を押すと判定を開始します。</p>')
             detail += (f'<form method="post" action="/mailbox/reference/notification">{version_field}'
                        f'<label>投函判定の最大連結領域の面積率 (%) <input type="number" name="threshold" min="0.1" max="100" step="0.1" value="{esc(value)}" required></label>'
                        '<p>ノイズ除去後の最大連結領域が設定値未満は郵便物なし、設定値以上は郵便物あり。差分率全体は参考値。4%は試験運用の初期値です。最新画像は即時再判定し、通知は次の定時撮影から。</p>'
